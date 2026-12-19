@@ -688,7 +688,7 @@ def function() -> None:
 class Body:
     state = 0
     try:
-        del value  # E: `value` is uninitialized
+        del value  # E: Could not find name `value`
         state = 1
     except NameError:
         state = 2

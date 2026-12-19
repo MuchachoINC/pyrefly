@@ -1035,6 +1035,35 @@ fn first_end(walk: &mut UseDefWalk, bindings: &Bindings, read: ShortIdentifier) 
         .to_string()
 }
 
+#[test]
+fn test_class_delete_never_reaches_a_global_without_a_slot() {
+    with_bindings("x = 1\nclass C:\n    del x\n", |bindings| {
+        let read = read_at(bindings, "3:9");
+        assert!(
+            !definitions_of(&mut bindings.use_def(), bindings, read).contains(&"1:1".to_owned())
+        );
+    });
+}
+
+// A deletion checks the class slot alone, even where a read would find the module binding.
+#[test]
+fn test_class_deletion_does_not_fall_back() {
+    assert_use_def(
+        r#"
+def check() -> bool: ...
+x = 0
+class C:
+    if check():
+        x = 1
+    del x
+"#,
+        r#"
+5:8 check: 2:5
+7:9 x: 6:9
+"#,
+    );
+}
+
 // A walk that stops at the first end it finds gets, for a read in a loop, the value from before the
 // loop rather than the one that the loop's back edge carries.
 #[test]

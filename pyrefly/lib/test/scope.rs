@@ -3256,6 +3256,39 @@ def f(c: bool, y: int | None) -> None:
     );
     testcase_for_macro(TestEnv::new(), &contents, file!(), line!())
 }
+// A `del` of a name in a class body only looks in the class namespace, so it raises where the
+// class has not set the name, even where the module has.
+testcase!(
+    test_class_deletion_without_a_slot,
+    r#"
+x = 1
+class Foo:
+    del x  # E: Could not find name `x`
+class Bar:
+    del x  # E: Could not find name `x`
+    x = 2
+class Baz:
+    print(x)
+    del x  # E: Could not find name `x`
+    del len  # E: Could not find name `len`
+class Global:
+    global x
+    del x
+"#,
+);
+
+testcase!(
+    test_class_body_del_does_not_find_module_binding,
+    r#"
+def cond() -> bool: ...
+
+x = 0
+class C:
+    if cond():
+        x = 1
+    del x  # E: `x` may be uninitialized
+"#,
+);
 
 // A handler read and the loop head can refer back to each other through a raise join.
 testcase!(

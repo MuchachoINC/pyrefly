@@ -3046,7 +3046,28 @@ impl<'a> BindingsBuilder<'a> {
         name: Hashed<&Name>,
         usage: &mut Usage,
     ) -> NameLookupResult {
-        let name_read_info = self.look_up_name_for_read(name, usage);
+        self.lookup_name_at(name, usage, None)
+    }
+
+    /// Look up a name at the given occurrence, if this lookup is for a source expression.
+    pub(super) fn lookup_name_at(
+        &mut self,
+        name: Hashed<&Name>,
+        usage: &mut Usage,
+        occurrence: Option<TextRange>,
+    ) -> NameLookupResult {
+        // A bare deletion checks the class namespace before any fallback, even if the
+        // name has no entry there. In `del x.y` and `del x[i]`, `x` and `i` are reads.
+        let delete_slot = self.scopes.in_class_body()
+            && usage.current_idx().is_some_and(|key| {
+                matches!(self.idx_to_key(key), Key::Delete(target) if occurrence == Some(*target))
+            })
+            && !self.scopes.is_mutable_capture(name.key());
+        let name_read_info = if delete_slot {
+            self.scopes.class_slot_for_delete(name)
+        } else {
+            self.look_up_name_for_read(name, usage)
+        };
         match name_read_info {
             NameReadInfo::Flow {
                 idx,

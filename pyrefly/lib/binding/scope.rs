@@ -5367,6 +5367,21 @@ impl Scopes {
         Some((value.idx, value.style.clone()))
     }
 
+    /// `DELETE_NAME` can only delete a stored class value, not a read of a global or builtin.
+    pub(crate) fn class_slot_for_delete(&self, name: Hashed<&Name>) -> NameReadInfo {
+        if let Some(info) = self.current().flow_info(name)
+            && let Some(value) = info.value()
+        {
+            NameReadInfo::Flow {
+                idx: value.idx,
+                value_idx: Some(value.idx),
+                initialized: info.initialized(),
+            }
+        } else {
+            NameReadInfo::NotFound
+        }
+    }
+
     /// The latest binding of `name`: its most recent narrow, or else its value.
     pub(crate) fn current_idx_for_name(&self, name: &Name) -> Option<FlowIdx> {
         Some(self.get_flow_info(name)?.idx())

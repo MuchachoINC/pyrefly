@@ -429,7 +429,7 @@ impl<'a> BindingsBuilder<'a> {
         if let Some(shape_var) = self.shape_var(&name.id) {
             return self.insert_read(short_name, Binding::Quantified(Box::new(shape_var)));
         }
-        let lookup_result = self.lookup_name(Hashed::new(&name.id), usage);
+        let lookup_result = self.lookup_name_at(Hashed::new(&name.id), usage, Some(name.range));
         match lookup_result {
             NameLookupResult::Found {
                 idx: lookup_result_idx,

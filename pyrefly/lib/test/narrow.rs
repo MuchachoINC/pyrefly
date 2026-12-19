@@ -7695,6 +7695,7 @@ assert_type(k(Foo(), True), Literal[1, 2])
 // whose names are unset entering its loop, a `for` loop that definitely runs then carries no entry
 // of its own for a name past its back edges, even where the loop's head is all an inner loop left.
 testcase!(
+    bug = "The empty loop in finally may leave the class slot unset at the deletion.",
     test_class_body_loop_head_left_by_inner_loop,
     r#"
 from typing import Literal, assert_type
@@ -7712,7 +7713,7 @@ class InFor:
         except ValueError as x:
             pass
     if _e:
-        del x
+        del x  # E: Could not find name `x`
 
 class InFinally:
     for _e in [1, 2]:
@@ -7735,7 +7736,7 @@ class InWhile:
         except ValueError as x:
             pass
     if _e:
-        del x
+        del x  # E: Could not find name `x`
 
 class Nested:
     for _e in [1, 2]:
@@ -7747,7 +7748,7 @@ class Nested:
             except ValueError as x:
                 pass
     if _e:
-        del x
+        del x  # E: Could not find name `x`
 
 def control() -> None:
     x = 1
