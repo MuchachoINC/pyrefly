@@ -6431,3 +6431,43 @@ def f(x: Foo):
         "got: {report}"
     );
 }
+
+// A class body's read that may fall back to the module's binding shows the kind and the first use
+// of the class's binding.
+#[test]
+fn hover_class_read_that_may_fall_back_to_module() {
+    let code = r#"
+def c() -> bool: ...
+foo = 0
+class Foo:
+    if c():
+        foo = []
+        foo.append(1)
+    foo
+#   ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        match get_hover(&state.transaction(), handle, position, false) {
+            Some(Hover {
+                contents: Contents::MarkupContent(markup),
+                ..
+            }) => markup.value,
+            _ => "None".to_owned(),
+        }
+    });
+    assert_eq!(
+        r#"
+# main.py
+8 |     foo
+        ^
+```python
+(variable) foo: Literal[0] | list[int]
+```
+---
+**Type source**
+- Inferred from first use at 7:9: `foo.append(1)`
+"#
+        .trim(),
+        report.trim(),
+    );
+}

@@ -223,6 +223,9 @@ mod impl_ {
                 // A value that a join takes only where its path is live is defined where the
                 // value is.
                 Binding::Gated(x) => current = x.1,
+                // A class body's read that may find the module's or the builtins' binding is
+                // defined where the class binds the name.
+                Binding::ClassFallback(x) => current = x.class,
                 // All branches of a Phi node originate from the same variable definition,
                 // so any branch will lead to the same Key::Definition. We follow the first.
                 Binding::Phi(_, branches, _) if !branches.is_empty() => {

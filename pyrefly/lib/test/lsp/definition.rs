@@ -6016,3 +6016,62 @@ fn goto_def_of_global_written_in_function() {
     let report = get_batched_lsp_operations_report(&[("main", &code)], get_test_report);
     assert_eq!(report.matches("3 | g = C()").count(), 2, "got: {report}");
 }
+
+// A class body's read of a name that the class may leave unset can find the module's or the
+// builtins' binding instead, but it navigates to the class's binding, as a read after a join
+// navigates to one of the joined bindings.
+#[test]
+fn goto_def_class_read_that_may_fall_back_to_module() {
+    let code = r#"
+def c() -> bool: ...
+foo = 0
+bar = 0
+class Foo:
+    if c():
+        foo = 1
+    print(foo)
+#         ^
+    print(foo)
+#         ^
+    bar = 1
+    if c():
+        del bar
+    print(bar)
+#         ^
+    if c():
+        len = 1
+    print(len)
+#         ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+8 |     print(foo)
+              ^
+Definition Result:
+7 |         foo = 1
+            ^^^
+
+10 |     print(foo)
+               ^
+Definition Result:
+7 |         foo = 1
+            ^^^
+
+15 |     print(bar)
+               ^
+Definition Result:
+12 |     bar = 1
+         ^^^
+
+19 |     print(len)
+               ^
+Definition Result:
+18 |         len = 1
+             ^^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}

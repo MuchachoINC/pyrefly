@@ -1723,3 +1723,48 @@ fn find_refs_after_long_chain_of_writes_and_merges() {
         "got: {report}"
     );
 }
+
+// The class body's reads that may fall back to the module's binding are references to the
+// class's binding, not to the module's.
+#[test]
+fn class_read_that_may_fall_back_to_module_test() {
+    let code = r#"
+def c() -> bool: ...
+foo = 0
+# ^
+class Foo:
+    if c():
+        foo = 1
+#       ^
+    print(foo)
+    print(foo)
+print(foo)
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_test_report(state, handle, position, true)
+    });
+    assert_eq!(
+        r#"
+# main.py
+3 | foo = 0
+      ^
+References:
+3 | foo = 0
+    ^^^
+11 | print(foo)
+           ^^^
+
+7 |         foo = 1
+            ^
+References:
+7 |         foo = 1
+            ^^^
+9 |     print(foo)
+              ^^^
+10 |     print(foo)
+               ^^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
