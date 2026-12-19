@@ -1714,6 +1714,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lock_free_hashtable"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9051d639b56ef36704a9e3115f550e6d6c573c4a5e07ec67ca67de66d65f885f"
+dependencies = [
+ "parking_lot 0.13.0",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2554,7 +2563,7 @@ dependencies = [
  "ignore",
  "index_vec",
  "itertools 0.16.0",
- "lock_free_hashtable",
+ "lock_free_hashtable 0.2.0",
  "memory-stats",
  "notify",
  "parse-display",
@@ -3204,7 +3213,7 @@ checksum = "c0a72d2480db611b8ee9287b4a2e0adc63c4d7fdd647d2a1a65d529fc234fd16"
 dependencies = [
  "dupe",
  "equivalent",
- "lock_free_hashtable",
+ "lock_free_hashtable 0.1.4",
 ]
 
 [[package]]
