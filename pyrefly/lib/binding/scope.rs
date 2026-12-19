@@ -3577,6 +3577,18 @@ impl Scopes {
         ctx
     }
 
+    /// Whether the current scope is a class body that binds `name` itself, rather than reading it
+    /// from an enclosing scope or declaring it `global` or `nonlocal`.
+    pub(crate) fn class_binds(&self, name: &Name) -> bool {
+        let scope = self.current();
+        matches!(scope.kind, ScopeKind::Class(_))
+            && scope
+                .stat
+                .0
+                .get(name)
+                .is_some_and(|info| !matches!(info.style, StaticStyle::MutableCapture(_)))
+    }
+
     pub(crate) fn current_static_contains(&self, name: &Name) -> bool {
         self.current().stat.0.contains_key(name)
     }
@@ -5137,10 +5149,18 @@ impl Scopes {
     /// uninitialized local errors but keep using our best guess for the type.
     pub(crate) fn mark_as_deleted(&mut self, name: &Name) {
         let scope = self.current_mut();
+        let is_class = matches!(scope.kind, ScopeKind::Class(_));
         forget_facts_about_deleted(&mut scope.flow.facts, name);
         scope.update_flow(Hashed::new(name), |info| {
             let mut info = info?.into_owned();
             info.value.as_mut()?.style = FlowStyle::Uninitialized;
+            // A class body reads a name it deleted from the module and the builtins, so the
+            // narrows of the deleted value, such as the join that an earlier read made of the
+            // class's value and the module's binding, no longer hold.
+            if is_class {
+                info.narrow = None;
+                info.class_read = ClassRead::Unchecked;
+            }
             Some(info)
         });
         scope.deleted_names.insert(name.clone());
@@ -6737,6 +6757,18 @@ impl Scopes {
         current_module: ModuleName,
     ) -> NameReadInfo {
         self.read_name(name, usage, lookup, current_module, false)
+    }
+
+    /// The module's or the builtins' binding of `name`, which a class body reads where its own
+    /// binding of the name is unset (see `read_name`).
+    pub(crate) fn look_up_module_name_for_read(
+        &self,
+        name: Hashed<&Name>,
+        usage: &Usage,
+        lookup: &dyn LookupExport,
+        current_module: ModuleName,
+    ) -> NameReadInfo {
+        self.read_name(name, usage, lookup, current_module, true)
     }
 
     /// The binding that a read of `name` finds, looking only in the module and the builtins if
@@ -8428,6 +8460,36 @@ impl<'a> BindingsBuilder<'a> {
             (ClassRead::Unchecked, false)
         };
         let mut class_slots = Vec::new();
+        // A class body reads a name that it deleted from the module and the builtins (see
+        // `Scopes::read_name`), so the value that a deletion keeps is never what a read there
+        // finds, and a merge leaves it out where another branch holds a live value. A back edge
+        // that carries the loop's own head is not one, and nor is the entry at the head of an open
+        // loop of a name that the path entering the loop left unset, whose value only the loop's
+        // back edges give: with only deletions besides it, the merge keeps them, so the name stays
+        // unset rather than joining nothing, and the loop's back edges carry a value of their own.
+        let scope = self.scopes.current();
+        let drops_deleted_values = matches!(scope.kind, ScopeKind::Class(_))
+            && merge_branches.iter().any(|branch| {
+                branch.flow_info.as_ref().is_some_and(|info| {
+                    !info.is_unset_at_head(&scope.loops)
+                        && info.value.as_ref().is_some_and(|value| {
+                            !matches!(value.style, FlowStyle::Uninitialized)
+                                && !phi_key.is_phi(value.idx)
+                        })
+                })
+            });
+        // An enclosing read supplies the base for a join of narrows before the class assigns
+        // the name. It does not supply a class assignment. A loop head still needs the value
+        // entering the loop, and a path that already resolved a fallback carries that read.
+        let first_class_assignment = base_value.is_none()
+            && !has_fallback
+            && self.scopes.class_binds(name)
+            && merge_branches.iter().any(|branch| {
+                branch
+                    .flow_info
+                    .as_ref()
+                    .is_some_and(|info| info.value.is_some())
+            });
         for (position, merge_branch) in merge_branches.into_iter().enumerate() {
             let style =
                 merge_branch
@@ -8449,6 +8511,8 @@ impl<'a> BindingsBuilder<'a> {
             // body's declaration without a value, which has the style of a class field without one.
             let defines =
                 style.is_some_and(|style| !style.leaves_unset()) && !unset_unless_terminated;
+            let drops_value =
+                drops_deleted_values && matches!(style, Some(FlowStyle::Uninitialized));
             if !defines && Some(position) != base_position {
                 match merge_branch.termination_key {
                     Some(termination_key) => missing_branch_termination_keys.push(termination_key),
@@ -8458,6 +8522,9 @@ impl<'a> BindingsBuilder<'a> {
             let Some(flow_info) = merge_branch.flow_info else {
                 continue;
             };
+            if first_class_assignment && loop_phi.is_none() && flow_info.value.is_none() {
+                continue;
+            }
             let branch_idx = flow_info.idx();
             branch_facet_writes.push(flow_info.facet_writes);
             // A back edge whose value is a plain merge with the loop-head phi among its operands
@@ -8490,7 +8557,10 @@ impl<'a> BindingsBuilder<'a> {
                 Some(None) => phi_key.promised.map_or(branch_idx, FlowIdx::Key),
                 None => branch_idx,
             };
-            if !phi_key.is_phi(branch_idx) {
+            // A deleted slot contributes no class attribute, but a subsequent successful
+            // lookup still contributes its resolved read to the narrow.
+            let drops_read = drops_value && flow_info.class_read == ClassRead::Unchecked;
+            if !phi_key.is_phi(branch_idx) && !drops_read {
                 branch_infos.push((branch_idx, reach));
             }
 
@@ -8535,7 +8605,7 @@ impl<'a> BindingsBuilder<'a> {
                         {
                             continue;
                         }
-                    } else {
+                    } else if !drops_value {
                         value_idxs.insert(value_idx);
                         if separate_slot {
                             class_slots.push((value_idx, reach));
@@ -8601,7 +8671,7 @@ impl<'a> BindingsBuilder<'a> {
                     }
                 }
             }
-            if keeps_phi {
+            if keeps_phi || drops_read {
                 continue;
             }
             branch_idxs.insert(branch_idx);
@@ -8685,13 +8755,25 @@ impl<'a> BindingsBuilder<'a> {
         // name can still refer to a value in an enclosing scope.
         let reassigned = value_idxs.len() > 1;
         let value = value_idxs.first().copied();
+        // At a loop exit the fall-through can still carry the enclosing value from the
+        // loop head. An unrefined assignment on a break already covers every value of
+        // the sole class slot. A later read supplies the fallback separately.
+        if first_class_assignment
+            && loop_phi.is_none()
+            && !reassigned
+            && let Some(slot) = value
+            && branch_idxs.contains(&slot)
+        {
+            branch_idxs.clear();
+            branch_idxs.insert(slot);
+        }
         let join_style = if reassigned {
             base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::ReassignmentOf)
         } else {
             let narrowed = match (value, base_idx) {
                 // `NarrowOf` promises the use-def walk that every branch leads back to the
                 // base. An enclosing read and a class assignment need not share a definition.
-                (Some(_), _) if has_fallback => None,
+                (Some(_), _) if has_fallback || first_class_assignment => None,
                 // At a loop exit the branches may narrow the head, not the entering value.
                 (Some(idx), Some(_)) if Some(idx) != base_value => Some(idx),
                 _ => base_idx,

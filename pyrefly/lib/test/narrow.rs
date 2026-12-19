@@ -7707,7 +7707,7 @@ x = 1
 class InFor:
     for _e in [1, 2]:
         for _f in []:
-            print(x)  # E: `x` may be uninitialized
+            print(x)
         try:
             pass
         except ValueError as x:
@@ -7718,7 +7718,7 @@ class InFor:
 class InFinally:
     for _e in [1, 2]:
         for _f in []:
-            print(x)  # E: `x` may be uninitialized
+            print(x)
         try:
             pass
         finally:
@@ -7730,7 +7730,7 @@ class InFinally:
 class InWhile:
     for _e in [1, 2]:
         while more():
-            print(x)  # E: `x` may be uninitialized
+            print(x)
         try:
             pass
         except ValueError as x:
@@ -7742,7 +7742,7 @@ class Nested:
     for _e in [1, 2]:
         for _g in [1, 2]:
             for _f in []:
-                print(x)  # E: `x` may be uninitialized
+                print(x)
             try:
                 pass
             except ValueError as x:

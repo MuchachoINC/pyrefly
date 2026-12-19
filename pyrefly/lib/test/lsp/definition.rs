@@ -223,9 +223,8 @@ class Foo: ...
     );
 }
 
-// A class body reads `x` from the module on the branch that sets no value of the class's own, so
-// both definitions reach the read. Bug: the walk's shortcut for a join of narrows of one value
-// skips that branch, so go-to-definition goes to the class's value.
+// Both definitions reach the read. Navigation prefers the class binding, even when
+// the first branch is the one that falls back to the module.
 #[test]
 fn goto_def_class_body_value_after_a_branch() {
     let code = r#"
@@ -239,7 +238,7 @@ class Foo:
     y = x
 #       ^
 "#;
-    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
     assert!(
         report.contains("8 |         x = 2\n            ^"),
         "{report}"

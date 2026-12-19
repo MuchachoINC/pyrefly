@@ -1035,6 +1035,39 @@ fn first_end(walk: &mut UseDefWalk, bindings: &Bindings, read: ShortIdentifier) 
         .to_string()
 }
 
+// The module assignment comes first in source order, but a class body looks in the class first.
+// Narrowing the read and writing a facet in a loop both preserve the two possible definitions.
+#[test]
+fn test_class_fallback() {
+    with_bindings(
+        r#"
+def check() -> bool: ...
+x = [0]
+class C:
+    if check():
+        x = [1]
+    if x:
+        print(x)
+    print(x)
+    while check():
+        x[0] = 2
+    print(x)
+"#,
+        |bindings| {
+            let mut walk = bindings.use_def();
+            for at in ["7:8", "8:15", "9:11", "11:9", "12:11"] {
+                let read = read_at(bindings, at);
+                assert_eq!(first_end(&mut walk, bindings, read), "6:9", "{at}");
+                assert_eq!(
+                    definitions_of(&mut walk, bindings, read),
+                    ["3:1", "6:9"],
+                    "{at}"
+                );
+            }
+        },
+    );
+}
+
 #[test]
 fn test_class_delete_never_reaches_a_global_without_a_slot() {
     with_bindings("x = 1\nclass C:\n    del x\n", |bindings| {
@@ -1062,6 +1095,58 @@ class C:
 7:9 x: 6:9
 "#,
     );
+}
+
+// A read can resolve through the module, but deleting the name checks just the class slot.
+// Deleting an item reads its receiver normally.
+#[test]
+fn test_class_fallback_before_deletion() {
+    with_bindings(
+        r#"
+def flag() -> bool: ...
+def val() -> list[int] | None: ...
+x = [0]
+class C:
+    if flag():
+        x = val()
+        assert x is not None
+    print(x)
+    del x[0]
+    del x
+"#,
+        |bindings| {
+            let mut walk = bindings.use_def();
+            for at in ["9:11", "10:9"] {
+                let read = read_at(bindings, at);
+                assert_eq!(first_end(&mut walk, bindings, read), "7:9", "{at}");
+                assert_eq!(definitions_of(&mut walk, bindings, read), ["4:1", "7:9"]);
+            }
+            let deletion = read_at(bindings, "11:9");
+            assert_eq!(definitions_of(&mut walk, bindings, deletion), ["7:9"]);
+        },
+    );
+}
+
+// A slot deleted on its only assignment path can reach a later deletion through a loop
+// head, but the module definition that a read in the loop sees cannot.
+#[test]
+fn test_class_deletion_after_deleted_slot_in_loop() {
+    for (assignment, at) in [
+        ("if flag():\n        x = 1\n        del x", "6:9"),
+        (
+            "try:\n        flag()\n    except ValueError as x: pass",
+            "7:26",
+        ),
+    ] {
+        let code = format!(
+            "def flag() -> bool: ...\nitems: list[int] = []\nif flag(): x = 0\nclass C:\n    {assignment}\n    for _ in items:\n        print(x)\n        if flag(): del x\n"
+        );
+        with_bindings(&code, |bindings| {
+            let mut walk = bindings.use_def();
+            let definitions = definitions_of(&mut walk, bindings, read_at(bindings, "10:24"));
+            assert_eq!(definitions, [at]);
+        });
+    }
 }
 
 // A walk that stops at the first end it finds gets, for a read in a loop, the value from before the

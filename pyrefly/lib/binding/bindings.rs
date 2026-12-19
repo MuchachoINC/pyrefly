@@ -3056,6 +3056,70 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Whether the module or the builtins bind `name` where it is set, which a class body reads
+    /// where its own binding of the name is unset.
+    pub(crate) fn has_module_binding(&self, name: Hashed<&Name>) -> bool {
+        matches!(
+            self.scopes.look_up_module_name_for_read(
+                name,
+                &Usage::Inspection,
+                self.lookup,
+                self.module_info.name(),
+            ),
+            NameReadInfo::Flow {
+                initialized: InitializationStatus::Initialized,
+                ..
+            } | NameReadInfo::Anywhere {
+                initialized: InitializationStatus::Initialized,
+                ..
+            } | NameReadInfo::ImplicitImport { .. }
+        )
+    }
+
+    /// The binding of `name` that the module or the builtins hold, which a class body reads where
+    /// its own binding of the name is unset, with whether it is set there, if it may be.
+    fn module_binding_for_read(
+        &mut self,
+        name: Hashed<&Name>,
+        usage: &Usage,
+    ) -> Option<(Idx<Key>, InitializationStatus)> {
+        match self.scopes.look_up_module_name_for_read(
+            name,
+            usage,
+            self.lookup,
+            self.module_info.name(),
+        ) {
+            NameReadInfo::Flow {
+                initialized: InitializationStatus::Uninitialized,
+                ..
+            }
+            | NameReadInfo::Anywhere {
+                initialized: InitializationStatus::Uninitialized,
+                ..
+            }
+            | NameReadInfo::NotFound => None,
+            NameReadInfo::Flow {
+                idx, initialized, ..
+            } => Some((self.flow_idx_key(name.key(), idx), initialized)),
+            NameReadInfo::Anywhere {
+                key,
+                initialized,
+                implicit_import_module,
+                ..
+            } => {
+                let idx = self.idx_for_promise(key);
+                if let Some(module) = implicit_import_module {
+                    self.insert_implicit_import_binding(idx, module, name.key());
+                }
+                Some((idx, initialized))
+            }
+            NameReadInfo::ImplicitImport { module } => Some((
+                self.materialize_implicit_import(name.key(), module),
+                InitializationStatus::Initialized,
+            )),
+        }
+    }
+
     /// Look up a name in scope, marking it as used, but without first-use detection.
     ///
     /// This is the primary lookup method for deferred reads.
@@ -3101,7 +3165,30 @@ impl<'a> BindingsBuilder<'a> {
                 let found = idx;
                 let idx = self.flow_idx_key(name.key(), idx);
                 let value_idx = value_idx.map(|value_idx| self.flow_idx_key(name.key(), value_idx));
-                if usage.checks_initialization() && initialized != InitializationStatus::Initialized
+                let mut initialized = initialized;
+                let mut class_local_fallback = None;
+                if !delete_slot
+                    && matches!(
+                        initialized,
+                        InitializationStatus::PossiblyUninitialized
+                            | InitializationStatus::Deferred(_)
+                    )
+                    && self.scopes.class_binds(name.key())
+                    && let Some((module, status)) = self.module_binding_for_read(name, usage)
+                {
+                    let unset_nodes = match &initialized {
+                        InitializationStatus::Deferred(nodes) => Some(nodes.clone().into()),
+                        _ => None,
+                    };
+                    class_local_fallback = Some((module, unset_nodes));
+                    if status == InitializationStatus::Initialized {
+                        initialized = status;
+                    }
+                }
+                // A successful fallback read settles future reads, not the class slot.
+                if class_local_fallback.is_none()
+                    && usage.checks_initialization()
+                    && initialized != InitializationStatus::Initialized
                 {
                     // Count the name as initialized from here on, so that it is reported once.
                     self.scopes.mark_initialized_after_read(name, found, idx);
@@ -3115,7 +3202,7 @@ impl<'a> BindingsBuilder<'a> {
                     initialized,
                     is_module_scope: false,
                     class_scope_fallback: None,
-                    class_local_fallback: None,
+                    class_local_fallback,
                 }
             }
             NameReadInfo::Anywhere {

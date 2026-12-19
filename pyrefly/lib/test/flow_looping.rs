@@ -2754,7 +2754,7 @@ class Deleted:
     x = 0
     del x
     while cond():
-        assert_type(x, Literal[0, 5])  # E: `x` may be uninitialized
+        assert_type(x, Literal[5])  # E: `x` may be uninitialized
         x = 5
 
 def in_function() -> None:
@@ -2762,6 +2762,13 @@ def in_function() -> None:
         while cond():
             assert_type(x, Literal[5])  # E: `x` may be uninitialized
             x = 5
+
+g = ""
+
+class WithGlobal:
+    while cond():
+        assert_type(g, Literal["", 5])
+        g = 5
 "#,
 );
 

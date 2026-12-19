@@ -950,12 +950,9 @@ def deleted_before_builtin_read() -> None:
 );
 
 // A class body reads a class-local it may not have set from the module's globals on the paths that
-// did not set it, as `LOAD_NAME` does, but master's binder reads it as possibly unset there. The
-// read's raise point agrees with that error, so a `finally` body sees the name unset where the read
-// may raise. Once the binder reads the global there, both errors go, and `y` and `w` are
-// `Literal[1, '']`.
+// did not set it, as `LOAD_NAME` does, so the read does not raise, and a `finally` body sees the
+// name that it assigns set.
 testcase!(
-    bug = "A class body does not read a possibly unset class-local from the module's globals",
     test_class_body_read_raises_where_the_read_may_be_unset,
     r#"
 from typing import Literal, assert_type
@@ -969,9 +966,9 @@ class AtModule:
     if cond():
         x = 1
     try:
-        y = x  # E: `x` may be uninitialized
+        y = x
     finally:
-        assert_type(y, Literal[1])  # E: `y` may be uninitialized
+        assert_type(y, Literal[1, ""])
 
 def in_function() -> None:
     z = 0
@@ -979,9 +976,9 @@ def in_function() -> None:
         if cond():
             z = 1
         try:
-            w = z  # E: `z` may be uninitialized
+            w = z
         finally:
-            assert_type(w, Literal[1])  # E: `w` may be uninitialized
+            assert_type(w, Literal[1, ""])
 
 # Without a global, the read raises `NameError` where the class body did not set the name, so
 # both errors are right.
@@ -2518,6 +2515,16 @@ def nested_loops(flag: int | None) -> None:
             x = 2
     except Exception:
         assert_type(x, Literal[1, 2])  # E: `x` may be uninitialized
+
+g = ""
+
+class WithGlobal:
+    try:
+        while True:
+            run()
+            g = 99
+    except Exception:
+        assert_type(g, Literal["", 99])
 "#,
 );
 

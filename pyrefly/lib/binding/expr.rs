@@ -1283,6 +1283,15 @@ impl<'a> BindingsBuilder<'a> {
                     {
                         Raise::Never
                     }
+                    // A class body reads its own name from the module and the builtins where the
+                    // class has it unset, so the read raises only where neither binds the name.
+                    Raise::Certain
+                        if x.ctx == ExprContext::Load
+                            && self.scopes.class_binds(&x.id)
+                            && self.has_module_binding(Hashed::new(&x.id)) =>
+                    {
+                        Raise::Never
+                    }
                     raise => raise,
                 },
                 _ => unreachable!("only reading or deleting a name raises if the name is unset"),

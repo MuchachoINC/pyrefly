@@ -54,6 +54,47 @@ class C:
 "#,
 );
 
+testcase!(
+    test_class_body_read_of_narrowed_slot_before_delete,
+    r#"
+from typing import Literal, assert_type
+
+def flag() -> bool: ...
+def val() -> int | None: ...
+x = "global"
+class C:
+    if flag():
+        x = val()
+        assert x is not None
+    assert_type(x, int | Literal["global"])
+    del x  # E: `x` may be uninitialized
+"#,
+);
+
+testcase!(
+    test_class_body_deleted_global_and_item_deletion,
+    r#"
+from typing import assert_type
+
+def flag() -> bool: ...
+def val() -> int | None: ...
+x = "global"
+del x
+class C:
+    if flag():
+        x = val()
+        assert x is not None
+    assert_type(x, int)  # E: `x` may be uninitialized
+
+y = [0]
+class D:
+    if flag():
+        y = [1]
+    del y[0]
+    del y  # E: `y` may be uninitialized
+"#,
+);
+
 // A declaration such as `x: int` leaves a class body's name unset, as it does a function's, so
 // where the class body has set the name on some paths, a later read may find it unset, unless the
 // other paths stop. The function is a control.
@@ -107,6 +148,14 @@ def function_control() -> None:
     if cond():
         x = 1
     assert_type(x, int)  # E: `x` may be uninitialized
+
+g = ""
+
+class WithGlobal:
+    g: int
+    if cond():
+        g = 3
+    assert_type(g, Literal[""] | int)
 "#,
 );
 
@@ -153,6 +202,185 @@ class Holder:
     def local_annotation(self) -> None:
         v: Literal["Item"] = "Item"
         reveal_type(v)  # E: revealed type: Literal['Item']
+"#,
+);
+
+// A class body reads a name that it binds from the class namespace, then from the module's globals,
+// then from the builtins, skipping the scopes of enclosing functions. So where the class body may
+// not have bound the name yet, the read also finds the global or the builtin, and it is reported
+// only if neither exists. A name that the class body does not bind is read from the enclosing
+// function.
+testcase!(
+    test_class_body_read_of_unbound_class_local,
+    r#"
+from typing import Literal, assert_type, reveal_type
+
+def check() -> bool: ...
+
+x = "global"
+
+class AtModuleLevel:
+    if check():
+        x = 1
+    assert_type(x, Literal["global", 1])
+
+def nested() -> None:
+    x = "local"
+    free = "local"
+    class InFunction:
+        assert_type(x, str)
+        if check():
+            x = 1
+        assert_type(x, Literal["global", 1])
+        assert_type(free, Literal["local"])
+
+def rebinding() -> None:
+    value = 1
+    class Copy:
+        value = value  # E: Could not find name `value`
+
+class Builtin:
+    if check():
+        len = 1
+    reveal_type(len)  # E: revealed type: Literal[1] | ((obj: Sized, /) -> int)
+
+class Neither:
+    if check():
+        nowhere = 1
+    nowhere  # E: `nowhere` may be uninitialized
+"#,
+);
+
+// A module global that the module binds only after the class is no global yet for a class body at
+// the module's top level, which reads only its own binding, possibly uninitialized. A class body in
+// a function runs when the function is called, so it finds that global, with no initialization
+// check.
+// A class body's read of a class-local that it may not have bound is unset where neither the class
+// body nor the global has set the name: wherever the class body has not bound it, if the global may
+// be unset. A global that is certainly unset adds no value.
+testcase!(
+    test_class_body_read_initialized_where_class_local_or_global_is,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+
+deleted = 1
+del deleted
+
+class ReadsDeletedGlobal:
+    if cond():
+        deleted = 2
+    a = deleted  # E: `deleted` may be uninitialized
+    assert_type(a, Literal[2])
+
+if cond():
+    maybe = 1
+
+class ReadsPossiblyUnsetGlobal:
+    if cond():
+        maybe = 2
+    b = maybe  # E: `maybe` may be uninitialized
+    assert_type(b, Literal[1, 2])
+
+bound = ""
+
+class ReadsBoundGlobal:
+    if cond():
+        bound = 2
+    c = bound
+    assert_type(c, Literal["", 2])
+
+also_deleted = 1
+del also_deleted
+
+class ReadsBeforeBinding:
+    d = also_deleted  # E: `also_deleted` is uninitialized
+    also_deleted = 3
+"#,
+);
+
+// A read that may find the global where the class body may not have bound the name raises where
+// neither is set, so a later read sees the class body's binding or the global, and is not reported
+// again.
+testcase!(
+    test_class_body_reads_after_reading_the_global,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+
+if cond():
+    x = ""
+
+class C:
+    if cond():
+        x = 1
+    y = x  # E: `x` may be uninitialized
+    assert_type(y, Literal[1, ""])
+    z = x
+    assert_type(z, Literal[1, ""])
+    if cond():
+        x = 2
+    w = x
+    assert_type(w, Literal[1, 2, ""])
+
+if cond():
+    g = 1
+
+class Deleted:
+    g = 20
+    del g
+    a = g  # E: `g` may be uninitialized
+    b = g
+    assert_type(b, Literal[1])
+"#,
+);
+
+// A class body reads a name it deleted from the module and the builtins, so the value that the
+// deletion keeps reaches no read in the class body: a merge with a live value leaves it out, and so
+// does the class attribute. A live value that may be unset still joins the module's.
+testcase!(
+    test_class_body_merge_leaves_out_deleted_value,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+items: list[int] = []
+
+if cond():
+    x = 1
+
+class Deleted:
+    x = 20
+    del x
+    for _ in items:
+        assert_type(x, Literal[1])  # E: `x` may be uninitialized
+    assert_type(x, Literal[1])  # E: `x` may be uninitialized
+    assert_type(x, Literal[1])
+
+class HandlerName:
+    try:
+        raise ValueError
+    except ValueError as x:
+        pass
+    for _ in items:
+        assert_type(x, Literal[1])  # E: `x` may be uninitialized
+    assert_type(x, Literal[1])  # E: `x` may be uninitialized
+
+class Live:
+    if cond():
+        x = 20
+    assert_type(x, Literal[1, 20])  # E: `x` may be uninitialized
+
+class Attribute:
+    if cond():
+        y = 20
+        del y
+    else:
+        y = ""
+
+assert_type(Attribute.y, str)
 "#,
 );
 
@@ -3286,6 +3514,76 @@ def f(c: bool, y: int | None) -> None:
     );
     testcase_for_macro(TestEnv::new(), &contents, file!(), line!())
 }
+
+// A class body's read of a name that the class may have left unset also finds the module's
+// binding, and a narrow of the name after that read narrows the join of both.
+testcase!(
+    test_class_body_narrow_after_read_that_finds_module_binding,
+    r#"
+from typing import assert_type
+
+def cond() -> bool: ...
+
+x: int | None = None
+class C:
+    if cond():
+        x = 1
+    if x is not None:
+        assert_type(x, int)
+"#,
+);
+
+// A class body's read that finds the module's binding where the class has not set the name does
+// not set the class attribute: the class namespace keeps only what the class wrote. A later read
+// is not reported again.
+testcase!(
+    test_class_body_read_that_finds_module_binding_keeps_class_attribute,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+
+if cond():
+    x = ""
+class C:
+    if cond():
+        x = 1
+    y = x  # E: `x` may be uninitialized
+    z = x
+assert_type(C.x, int)
+assert_type(C.z, int | str)
+"#,
+);
+
+// Where the class leaves the name unset only on paths that never reach the read, the read does not
+// find the module's binding.
+testcase!(
+    bug = "The loop counts a deletion even when its path never reaches the next iteration.",
+    test_class_body_read_after_unset_paths_that_end,
+    r#"
+from typing import Literal, NoReturn, assert_type
+
+def cond() -> bool: ...
+def fail() -> NoReturn: ...
+
+x = None
+class C:
+    if cond():
+        x = 1
+    else:
+        fail()
+    assert_type(x, Literal[1])
+
+class D:
+    x = 1
+    for _ in range(3):
+        if cond():
+            del x  # E: `x` may be uninitialized
+            fail()
+    assert_type(x, Literal[1] | None)
+"#,
+);
+
 // A `del` of a name in a class body only looks in the class namespace, so it raises where the
 // class has not set the name, even where the module has.
 testcase!(
@@ -3321,6 +3619,68 @@ class C:
 );
 
 testcase!(
+    test_class_read_does_not_initialize_a_missing_or_deleted_slot,
+    r#"
+def flag() -> bool: ...
+
+if flag():
+    x = 1
+
+class Loop:
+    if flag():
+        x = 2
+    print(x)  # E: `x` may be uninitialized
+    while flag():
+        print(x)  # E: `x` may be uninitialized
+        del x  # E: `x` may be uninitialized
+
+class Branch:
+    if flag():
+        if flag():
+            x = 2
+        print(x)  # E: `x` may be uninitialized
+    else:
+        x = 3
+        del x
+    print(x)  # E: `x` may be uninitialized
+    print(x)
+
+class Missing:
+    if flag():
+        if flag():
+            x = 2
+        print(x)  # E: `x` may be uninitialized
+    print(x)  # E: `x` may be uninitialized
+
+class Delete:
+    if flag():
+        x = 2
+    print(x)  # E: `x` may be uninitialized
+    del x  # E: `x` may be uninitialized
+"#,
+);
+
+testcase!(
+    test_class_read_fallback_after_delete_and_reassignment,
+    r#"
+from typing import Literal, assert_type
+
+def flag() -> bool: ...
+if flag():
+    x = "global"
+
+class Foo:
+    x = 42
+    del x
+    print(x)  # E: `x` may be uninitialized
+    if flag():
+        x = 2
+    assert_type(x, Literal[2, "global"])
+    del x  # E: `x` may be uninitialized
+"#,
+);
+
+testcase!(
     test_class_read_before_assignment_and_nested_functions,
     r#"
 def flag() -> bool: ...
@@ -3339,6 +3699,52 @@ def f() -> None:
     assert Local.items == [1, 1, 1]
     assert Local.get() == 1
 f()
+"#,
+);
+
+testcase!(
+    test_class_fallback_does_not_become_a_field_at_a_reassignment,
+    r#"
+from typing import Literal, assert_type
+
+def flag() -> bool: ...
+
+x = "global"
+class Foo:
+    if flag():
+        x = 1
+    print(x)
+    if flag():
+        x = 2
+    assert_type(x, Literal[1, 2, "global"])
+assert_type(Foo.x, int)
+
+class Bar:
+    if flag():
+        x = 1
+    print(x)
+    for _ in range(3):
+        x = 2
+assert_type(Bar.x, int)
+
+c = flag()
+class Conditional:
+    if c:
+        x = 1
+    if flag():
+        print(x)
+    if not c:
+        x = 2
+assert_type(Conditional.x, int)
+
+class Loop:
+    if flag():
+        x = 1
+    print(x)
+    for _ in range(3):
+        if flag():
+            x = 2
+assert_type(Loop.x, int)
 "#,
 );
 
