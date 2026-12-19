@@ -1070,12 +1070,7 @@ class C:
 
 #[test]
 fn test_class_delete_never_reaches_a_global_without_a_slot() {
-    with_bindings("x = 1\nclass C:\n    del x\n", |bindings| {
-        let read = read_at(bindings, "3:9");
-        assert!(
-            !definitions_of(&mut bindings.use_def(), bindings, read).contains(&"1:1".to_owned())
-        );
-    });
+    assert_use_def("x = 1\nclass C:\n    del x\n", "3:9 x: no definition");
 }
 
 // A deletion checks the class slot alone, even where a read would find the module binding.

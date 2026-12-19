@@ -55,6 +55,46 @@ class C:
 );
 
 testcase!(
+    test_class_body_loop_with_an_enclosing_value,
+    r#"
+from typing import Literal, assert_type
+
+def flag() -> bool: ...
+items: list[int] = []
+x = "global"
+class C:
+    for _ in items:
+        if flag():
+            x = 1
+        assert_type(x, Literal["global", 1])
+    assert_type(x, Literal["global", 1])
+"#,
+);
+
+testcase!(
+    test_class_body_enclosing_narrow_does_not_become_a_field,
+    r#"
+from typing import assert_type
+
+def flag() -> bool: ...
+items: list[int] = []
+x: str | None = "global" if flag() else None
+class C:
+    if flag():
+        if x is not None:
+            print(x)
+    else:
+        x = 1
+    for _ in items:
+        if flag():
+            x = b"item"
+        if flag():
+            break
+assert_type(C.x, int | bytes)
+"#,
+);
+
+testcase!(
     test_class_body_read_of_narrowed_slot_before_delete,
     r#"
 from typing import Literal, assert_type
@@ -381,6 +421,45 @@ class Attribute:
         y = ""
 
 assert_type(Attribute.y, str)
+"#,
+);
+
+// Where every branch of a class body's merge holds only a deletion's kept value, including a
+// loop's back edges that carry its head, the merge keeps them, so the name stays unset there and a
+// read reports it, rather than joining nothing.
+testcase!(
+    test_class_body_merge_of_only_deleted_values,
+    r#"
+from typing import Literal, assert_type
+
+def boom() -> None: ...
+def more() -> bool: ...
+
+def handler_name_in_loop() -> None:
+    class C:
+        x = 1
+        del x
+        while more():
+            try:
+                boom()
+            except ValueError as x:
+                pass
+        print(x)  # E: Could not find name `x`
+
+def deleted_on_every_path(c: bool) -> None:
+    x = 1
+    class C:
+        x = 2
+        del x
+        while more():
+            if c:
+                continue
+            del x  # E: `x` may be uninitialized
+            try:
+                boom()
+            except ValueError as x:
+                pass
+        assert_type(x, Literal[2] | ValueError)  # E: `x` may be uninitialized
 "#,
 );
 
@@ -1859,6 +1938,50 @@ def finally_in_clause(flag: bool) -> None:
             print(e)
     finally:
         print(e)  # E: `e` is uninitialized
+"#,
+);
+
+// A class body reads a name that it binds itself from its own namespace and, where the name is
+// unset there, from the module's globals and then the builtins, never from an enclosing function.
+// So a read after the class deleted the name finds the module's binding, a builtin, or nothing,
+// and a possibly deleted name has the module's or the builtin's value where it is unset.
+testcase!(
+    test_class_body_reads_deleted_name_from_module_and_builtins,
+    r#"
+from typing import Literal, assert_type
+
+x = 10
+
+class ModuleFallback:
+    x = 2
+    if bool():
+        del x
+    assert_type(x, Literal[2, 10])
+
+class BuiltinFallback:
+    abs = 2
+    if bool():
+        del abs
+    print(abs)
+
+def enclosing_function(c: bool) -> None:
+    y = 1
+    class Deleted:
+        y = 2
+        del y
+        print(y)  # E: Could not find name `y`
+    class PossiblyDeleted:
+        y = 2
+        if c:
+            del y
+        print(y)  # E: `y` may be uninitialized
+    class InLoop:
+        y = 2
+        for _ in [True, False]:
+            print(y)  # E: `y` may be uninitialized
+            if True:
+                del y
+            print(y)  # E: Could not find name `y`
 "#,
 );
 
@@ -3602,6 +3725,23 @@ class Baz:
 class Global:
     global x
     del x
+
+xs = [1]
+i = 0
+class Item:
+    del xs[i]
+
+class FooWithAttribute:
+    value: int = 1
+obj = FooWithAttribute()
+class Attribute:
+    del obj.value
+
+def enclosing() -> None:
+    y = 1
+    class Inner:
+        nonlocal y
+        del y
 "#,
 );
 
@@ -3615,6 +3755,182 @@ class C:
     if cond():
         x = 1
     del x  # E: `x` may be uninitialized
+"#,
+);
+
+// In a class body's loop, the entry at the loop's head of a name unset entering the loop is not a
+// live value that a merge in the loop leaves a deletion's value out for: only the loop's back edges
+// give it one. Here they carry the values that the `except ... as` clause and the `del` deleted, so
+// the name is unset at the head, and after the loop, rather than without a value.
+testcase!(
+    test_class_body_loop_deleting_name_then_rebinding_under_test,
+    r#"
+from typing import Literal, assert_type
+
+def more() -> bool: ...
+
+x = 1
+
+class InFor:
+    for _e in [1]:
+        try:
+            pass
+        except ValueError as x:
+            pass
+        if _e:
+            del x  # E: `x` may be uninitialized
+    if _e:
+        x = 2
+
+class InWhile:
+    while more():
+        try:
+            pass
+        except ValueError as x:
+            pass
+        if more():
+            del x  # E: `x` may be uninitialized
+    if more():
+        x = 2
+    assert_type(x, Literal[1, 2])
+
+class InFinally:
+    for _e in [1]:
+        try:
+            pass
+        except ValueError as x:
+            pass
+        finally:
+            if _e:
+                del x  # E: `x` may be uninitialized
+    if _e:
+        x = 2
+
+class Nested:
+    for _e in [1]:
+        for _f in [1]:
+            try:
+                pass
+            except ValueError as x:
+                pass
+            if _f:
+                del x  # E: `x` may be uninitialized
+    if _e:
+        x = 2
+"#,
+);
+
+// A class body in a function reads the module's binding of a name the class has not set, not the
+// function's, also at the head of a loop whose back edge may set it.
+testcase!(
+    test_class_body_in_function_reads_module_binding_at_loop_head,
+    r#"
+from typing import Literal, NoReturn, assert_type
+
+def stop() -> NoReturn: ...
+
+x = 1
+
+def g(c: bool, d: bool) -> None:
+    x = 2
+    class K:
+        for _e in [c]:
+            assert_type(x, Literal[1, 3])
+            if c:
+                stop()
+            if d:
+                x = 3
+            else:
+                stop()
+"#,
+);
+
+// The class body skips the enclosing function, even after a loop with an `except ... as` clause.
+testcase!(
+    test_class_body_in_function_reads_module_binding_after_loop_deleting_name,
+    r#"
+from typing import assert_type
+
+def boom() -> None: ...
+
+if bool():
+    y = 1
+
+def h(c: bool, d: bool) -> None:
+    y = 2
+    class K:
+        for _e in []:
+            try:
+                boom()
+            except ValueError as y:
+                pass
+        for _e in [c]:
+            assert_type(y, int)
+            if d:
+                del y  # E: `y` is uninitialized
+            if c:
+                del y  # E: `y` is uninitialized
+"#,
+);
+
+// A class body's read that finds the module's binding past a deleted entry leaves the class's name
+// unset, but is reported once: the reads after it find the join of the class's value and the
+// module's binding that the read made, also at the head of a later loop and after a narrowing `if`
+// without an `else`, while a `del` reports that the class does not have the name.
+testcase!(
+    test_class_body_reads_past_deleted_entry_reported_once,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+
+if cond():
+    x = 1
+
+class K:
+    x = 20
+    del x
+    assert_type(x, Literal[1])  # E: `x` may be uninitialized
+    for _ in [cond()]:
+        assert_type(x, Literal[1])
+        for _ in [cond()]:
+            assert_type(x, Literal[1])
+    if isinstance(x, int):
+        assert_type(x, Literal[1])
+    assert_type(x, Literal[1])
+    while cond():
+        assert_type(x, Literal[1])
+        del x  # E: `x` is uninitialized
+"#,
+);
+
+// After a class body deletes its name in a loop, a read at the head of an inner loop finds the
+// module's binding, not the values the class deleted.
+testcase!(
+    test_class_body_read_after_deletion_in_loop_finds_module_binding,
+    r#"
+from typing import NoReturn, assert_type
+
+def stop() -> NoReturn: ...
+
+x = 1
+
+def g(c: bool, d: bool) -> None:
+    x = 2
+    class K:
+        x = 3
+        for _e in [c]:
+            if c:
+                stop()
+            if d:
+                x = 4
+        for _e in [c, d]:
+            print(x)
+            del x  # E: `x` may be uninitialized
+            if d:
+                stop()
+            for _e in [c, d]:
+                assert_type(x, int)
 "#,
 );
 
@@ -3677,6 +3993,42 @@ class Foo:
         x = 2
     assert_type(x, Literal[2, "global"])
     del x  # E: `x` may be uninitialized
+"#,
+);
+
+testcase!(
+    test_class_read_invalidated_only_by_a_deletion_reaching_the_head,
+    r#"
+from typing import Literal, assert_type
+
+def flag() -> bool: ...
+if flag():
+    x = 1
+
+class Rebound:
+    if flag(): x = 2
+    print(x)  # E: `x` may be uninitialized
+    for _ in (0, 1):
+        print(x)
+        del x  # E: `x` may be uninitialized
+        x = 3
+
+class Break:
+    if flag(): x = 2
+    print(x)  # E: `x` may be uninitialized
+    for _ in (0, 1):
+        print(x)
+        del x  # E: `x` may be uninitialized
+        break
+
+y = 1
+class Deleted:
+    if flag(): y = 2
+    assert y == 2
+    for _ in (0, 1):
+        assert_type(y, Literal[1, 2])
+        y = 3
+        del y
 "#,
 );
 
@@ -3745,6 +4097,47 @@ class Loop:
         if flag():
             x = 2
 assert_type(Loop.x, int)
+"#,
+);
+
+testcase!(
+    test_class_read_on_empty_inner_loop_and_conditional_break,
+    r#"
+from typing import assert_type
+
+def flag() -> bool: ...
+
+x = 1
+class Foo:
+    for i in [1]:
+        for j in []:
+            print(x)
+        try:
+            pass
+        except ValueError as x:
+            pass
+    print(x)
+
+y = "global"
+items: list[int] = []
+class Bar:
+    if flag():
+        y = 1
+    if flag():
+        print(y)
+    for _ in items:
+        if flag():
+            y = 2
+        if flag():
+            break
+assert_type(Bar.y, int)
+
+# Without a fallback the loop's ordinary merge already describes the field.
+class Baz:
+    for _ in [1, 2]:
+        if flag():
+            z = 2
+assert_type(Baz.z, int)
 "#,
 );
 
