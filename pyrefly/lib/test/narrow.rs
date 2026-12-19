@@ -7299,7 +7299,8 @@ def f(x: str | None):
 );
 
 // A class body that reads a name from an enclosing scope keeps the enclosing value on the paths
-// of a merge that do not narrow the name.
+// of a merge that do not narrow the name. A class body that binds the name reads it from the
+// module's globals instead, which here do not have it.
 testcase!(
     test_class_body_merge_keeps_enclosing_value,
     r#"
@@ -7319,9 +7320,8 @@ def f(y: int | None) -> None:
 def g(z: int | None) -> None:
     class E:
         if cond():
-            assert z is not None
-        w = z
-        assert_type(w, int | None)
+            assert z is not None  # E: Could not find name `z`
+        w = z  # E: Could not find name `z`
         z = 1
 "#,
 );

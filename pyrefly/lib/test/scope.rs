@@ -8,6 +8,7 @@
 // @lint-ignore-every SPELL deliberately testing bad spelling
 
 use pyrefly_python::sys_info::PythonPlatform;
+use pyrefly_python::sys_info::PythonVersion;
 
 use crate::test::util::TestEnv;
 use crate::test::util::testcase_for_macro;
@@ -21,6 +22,35 @@ class C:
 
     def m(self) -> None:
         x  # E: Could not find name `x`
+"#,
+);
+
+testcase!(
+    bug = "Only the bare annotation should miss the name. The other runs after the store.",
+    test_class_body_eager_annotation_shadowing_an_outer_name,
+    TestEnv::new_with_version(PythonVersion::new(3, 12, 0)),
+    r#"
+def f() -> None:
+    class Foo: pass
+    class WithValue:
+        Foo: Foo = 1  # E: Could not find name `Foo`
+    class WithoutValue:
+        Foo: Foo  # E: Could not find name `Foo`
+"#,
+);
+
+testcase!(
+    test_class_body_narrows_before_assignment,
+    r#"
+from typing import assert_type
+
+def flag() -> bool: ...
+x: str | None = "global" if flag() else None
+class C:
+    if flag():
+        assert x is not None
+    assert_type(x, str | None)
+    x = 1
 "#,
 );
 
@@ -3287,6 +3317,28 @@ class C:
     if cond():
         x = 1
     del x  # E: `x` may be uninitialized
+"#,
+);
+
+testcase!(
+    test_class_read_before_assignment_and_nested_functions,
+    r#"
+def flag() -> bool: ...
+if flag():
+    x = 1
+class BeforeAssignment:
+    print(x)  # E: `x` may be uninitialized
+    x = 2
+
+def f() -> None:
+    y = 1
+    class Local:
+        items = [y for _ in range(3)]
+        get = staticmethod(lambda: y)
+        y = 2
+    assert Local.items == [1, 1, 1]
+    assert Local.get() == 1
+f()
 "#,
 );
 

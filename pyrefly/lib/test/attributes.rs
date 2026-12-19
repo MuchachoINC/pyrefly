@@ -6694,7 +6694,7 @@ class AnnotationOnly:
     def __init__(self) -> None:
         class Local:
             self: Other
-            self.x = 1
+            self.x = 1  # E: Could not find name `self`
         self.x = 2  # E: Cannot set field `x`
 
 assert_type(C().x, int)

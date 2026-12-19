@@ -6681,12 +6681,30 @@ impl Scopes {
         lookup: &dyn LookupExport,
         current_module: ModuleName,
     ) -> NameReadInfo {
+        self.read_name(name, usage, lookup, current_module, false)
+    }
+
+    /// The binding that a read of `name` finds, looking only in the module and the builtins if
+    /// `module_only`. A class body reads a name that it binds itself from its own namespace, and,
+    /// where the name is unset there, from the module's globals and then the builtins, never from
+    /// the scopes between (`LOAD_NAME`).
+    fn read_name(
+        &self,
+        name: Hashed<&Name>,
+        usage: &Usage,
+        lookup: &dyn LookupExport,
+        current_module: ModuleName,
+        mut module_only: bool,
+    ) -> NameReadInfo {
         self.visit_scopes(
             |ScopeView {
                  lookup_depth: _,
                  scope,
                  flow_barrier,
              }| {
+                if module_only && !matches!(scope.kind, ScopeKind::Module) {
+                    return None;
+                }
                 if matches!(scope.kind, ScopeKind::Module)
                     && let Some(idx) = self.overlay_imports.get_hashed(name)
                 {
@@ -6733,6 +6751,9 @@ impl Scopes {
                                 initialized: InitializationStatus::Initialized,
                             });
                         }
+                        module_only = scope.stat.0.get_hashed(name).is_some_and(|info| {
+                            !matches!(info.style, StaticStyle::MutableCapture(_))
+                        });
                         return None;
                     }
                     return Some(NameReadInfo::Flow {
@@ -6740,6 +6761,21 @@ impl Scopes {
                         value_idx: flow_info.value().map(|value| value.idx),
                         initialized,
                     });
+                }
+                // A class body reads a name that it binds, but has not bound yet, from the module's
+                // globals and then the builtins (`LOAD_NAME`), never from an enclosing function.
+                if is_class
+                    && flow_info.is_none()
+                    && !usage.is_postponed()
+                    && !self.is_interface
+                    && scope
+                        .stat
+                        .0
+                        .get_hashed(name)
+                        .is_some_and(|info| !matches!(info.style, StaticStyle::MutableCapture(_)))
+                {
+                    module_only = true;
+                    return None;
                 }
                 if let Some(static_info) = static_info {
                     // A walrus operator's target is added to the comprehension's
