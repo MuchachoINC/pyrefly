@@ -209,6 +209,10 @@ pub(crate) enum NameLookupResult {
         /// When this name resolves to a member of an enclosing class, the binding that an eager
         /// read finds instead. See `Bindings::class_scope_fallback`.
         class_scope_fallback: Option<Idx<Key>>,
+        /// When a class body reads its own name where the name may be unset in the class, the
+        /// module's or the builtins' binding of it, which the read has on those paths, and those
+        /// paths where termination keys decide whether they reach the read (see `ClassFallback`).
+        class_local_fallback: Option<(Idx<Key>, Option<Box<[UnsetNodeId]>>)>,
     },
     /// This name is not defined in the current scope stack.
     NotFound,
@@ -3111,6 +3115,7 @@ impl<'a> BindingsBuilder<'a> {
                     initialized,
                     is_module_scope: false,
                     class_scope_fallback: None,
+                    class_local_fallback: None,
                 }
             }
             NameReadInfo::Anywhere {
@@ -3150,6 +3155,7 @@ impl<'a> BindingsBuilder<'a> {
                     initialized,
                     is_module_scope,
                     class_scope_fallback,
+                    class_local_fallback: None,
                 }
             }
             NameReadInfo::ImplicitImport { module } => {
@@ -3160,6 +3166,7 @@ impl<'a> BindingsBuilder<'a> {
                     initialized: InitializationStatus::Initialized,
                     is_module_scope: true,
                     class_scope_fallback: None,
+                    class_local_fallback: None,
                 }
             }
             NameReadInfo::NotFound => NameLookupResult::NotFound,

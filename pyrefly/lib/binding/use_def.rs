@@ -40,6 +40,7 @@ use starlark_map::small_set::SmallSet;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BranchInfo;
+use crate::binding::binding::ClassFallback;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyTypeAlias;
@@ -79,6 +80,8 @@ enum Step<'a> {
     Join(&'a [BranchInfo]),
     /// The key joins the value entering a loop and the values its back edges carry.
     LoopJoin(&'a LoopPhi),
+    /// A class body looks in the class namespace before the module and builtins.
+    ClassFallback(&'a ClassFallback),
     /// The key is a definition, or a value computed in place of one.
     End,
 }
@@ -90,7 +93,7 @@ impl Step<'_> {
         match self {
             Step::Next(_) => None,
             Step::End => Some(ChainEnd::End(key)),
-            Step::Join(_) | Step::LoopJoin(_) => Some(ChainEnd::Join(key)),
+            Step::Join(_) | Step::LoopJoin(_) | Step::ClassFallback(_) => Some(ChainEnd::Join(key)),
         }
     }
 }
@@ -164,6 +167,7 @@ impl Bindings {
             Binding::Narrow(target, ..) => Step::Next(*target),
             Binding::FieldRead { receiver, .. } => Step::Next(*receiver),
             Binding::FlowCheckpoint(checkpoint) => Step::Next(checkpoint.target),
+            // Every branch of a narrow-only join leads back to the same definitions as its base.
             Binding::Phi(JoinStyle::NarrowOf(base), ..) if JOINS_OF_ONE => Step::Next(*base),
             Binding::Gated(gated) => Step::Next(gated.1),
             Binding::ClearFacets(cleared) => Step::Next(cleared.0),
@@ -172,6 +176,7 @@ impl Bindings {
                 Step::Next(phi.entering)
             }
             Binding::LoopPhi(phi) => Step::LoopJoin(phi),
+            Binding::ClassFallback(fallback) => Step::ClassFallback(fallback),
             Binding::AssignToAttribute(..) | Binding::AssignToSubscript(..)
                 if let Key::FacetAssign(root) = key
                     && let Some(read) = self.read_target(*root) =>
@@ -372,6 +377,8 @@ impl<'a> UseDefWalk<'a> {
     ///   nothing. A join of narrows of one value, and a loop's phi whose back edges only write
     ///   facets of the value entering the loop, pass to that value, to which all their branches
     ///   lead;
+    /// - a class body's read of a name the class may leave unset, to the class's binding first,
+    ///   then the module's or the builtins' binding;
     /// - a value that a join takes only where its path's gate is not `Never`, to the value;
     /// - an assignment to an attribute or item of the name, and a deletion of an attribute, to the
     ///   value of the name that it writes into, which the read of the name in its target sees;
@@ -493,6 +500,12 @@ impl<'a> UseDefWalk<'a> {
                         // Popped in order, the first branch first.
                         self.pending
                             .extend(branches.iter().rev().map(|branch| branch.value_key));
+                    }
+                }
+                Step::ClassFallback(fallback) => {
+                    if self.seen.insert(current) {
+                        self.pending.push(fallback.module);
+                        self.pending.push(fallback.class);
                     }
                 }
                 Step::LoopJoin(phi) => {

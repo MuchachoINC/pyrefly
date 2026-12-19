@@ -8088,6 +8088,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.get_idx(key).clone()
                 }
             }
+            Binding::ClassFallback(x) => {
+                if x.unset_nodes
+                    .as_deref()
+                    .is_none_or(|nodes| self.some_unset_path_continues(nodes))
+                {
+                    let branches = [x.class, x.module].map(|value_key| BranchInfo {
+                        value_key,
+                        reach: None,
+                    });
+                    self.binding_to_type_info_phi(&JoinStyle::SimpleMerge, &branches, None)
+                } else {
+                    self.get_idx(x.class).clone()
+                }
+            }
             Binding::NameAssign(x) => {
                 // Receiver-constrained class assignments behave like
                 // annotated names: the implicit class receiver pins the
@@ -8621,6 +8635,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | Binding::Phi(..)
             | Binding::LoopPhi(..)
             | Binding::Gated(..)
+            | Binding::ClassFallback(..)
             | Binding::Narrow(..)
             | Binding::FieldRead { .. }
             | Binding::AttributeEffect(..)

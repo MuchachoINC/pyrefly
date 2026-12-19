@@ -49,6 +49,7 @@ use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BindingYield;
 use crate::binding::binding::BindingYieldFrom;
 use crate::binding::binding::ClassBodyUnknownName;
+use crate::binding::binding::ClassFallback;
 use crate::binding::binding::IsAsync;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyDecorator;
@@ -437,7 +438,23 @@ impl<'a> BindingsBuilder<'a> {
                 initialized: is_initialized,
                 is_module_scope,
                 class_scope_fallback,
+                class_local_fallback,
             } => {
+                let lookup_result_idx = match class_local_fallback {
+                    Some((module, unset_nodes)) => {
+                        let joined = self.insert_binding(
+                            Key::Phi(Box::new((name.id.clone(), name.range))),
+                            Binding::ClassFallback(Box::new(ClassFallback {
+                                class: lookup_result_idx,
+                                module,
+                                unset_nodes,
+                            })),
+                        );
+                        self.narrow_class_fallback(Hashed::new(&name.id), joined);
+                        joined
+                    }
+                    None => lookup_result_idx,
+                };
                 if let Some(fallback) = class_scope_fallback {
                     self.class_scope_fallbacks.insert(name.range, fallback);
                 }

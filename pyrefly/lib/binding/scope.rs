@@ -900,12 +900,49 @@ impl NarrowChain {
     }
 }
 
+/// A class-body read can succeed without setting the class slot: `LOAD_NAME` falls back
+/// to the module and builtins, but `DELETE_NAME` does not. Keep this fact on the path,
+/// not on the key, since a merge can reuse a key even where a path contributes no value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClassRead {
+    Unchecked,
+    Resolved,
+    /// A read before the loop succeeded. Only a deletion that reaches another iteration
+    /// can make the read fail at the head, not a path already checked before the loop.
+    UnlessDeleted(UnsetNodeId),
+}
+
+impl ClassRead {
+    /// A path with no value to add to the phi can still leave the name unset. Check paths
+    /// before filtering deleted entries and deduplicating values.
+    fn merge(branches: &[MergeBranchEntry], missing_base: bool) -> (Self, bool) {
+        let mut any_fallback = false;
+        let mut resolved = !missing_base;
+        for branch in branches {
+            let Some(info) = &branch.flow_info else {
+                resolved = false;
+                continue;
+            };
+            any_fallback |= info.class_read != Self::Unchecked;
+            resolved &=
+                info.class_read == Self::Resolved || (info.value.is_some() && info.is_settled());
+        }
+        let read = if any_fallback && resolved {
+            Self::Resolved
+        } else {
+            Self::Unchecked
+        };
+        (read, any_fallback)
+    }
+}
+
 /// Flow information about a name. At least one of `narrow` and `value` will always
 /// be non-None (although in some cases the value may have FlowStyle::Uninitialized,
 /// meaning we track a type but are aware that the name is not bound at this point,
 /// e.g. after a `del`)
 #[derive(Debug, Clone, PartialEq)]
 struct FlowInfo {
+    class_read: ClassRead,
     /// The most recent value bound to this name, if any.
     value: Option<FlowValue>,
     /// The most recent narrow for this name, if any. Always set to `None` when
@@ -1132,6 +1169,7 @@ impl FlowInfo {
                 style,
             }),
             narrow: None,
+            class_read: ClassRead::Unchecked,
             chain: NarrowChain::default(),
             loop_prior: FlowIdx::Key(idx),
             facet_writes: None,
@@ -1154,6 +1192,7 @@ impl FlowInfo {
                 },
             }),
             narrow: None,
+            class_read: ClassRead::Unchecked,
             chain: NarrowChain::default(),
             loop_prior: FlowIdx::Key(unset),
             facet_writes: None,
@@ -1205,6 +1244,7 @@ impl FlowInfo {
             narrow: Some(FlowNarrow {
                 idx: FlowIdx::Key(idx),
             }),
+            class_read: ClassRead::Unchecked,
             chain: NarrowChain {
                 depth: 1,
                 checkpoints: ThinVec::new(),
@@ -1222,6 +1262,7 @@ impl FlowInfo {
             }),
             // Note that any existing narrow is wiped when a new value is bound.
             narrow: None,
+            class_read: ClassRead::Unchecked,
             chain: NarrowChain::default(),
             loop_prior: if in_loop {
                 self.loop_prior
@@ -1235,6 +1276,7 @@ impl FlowInfo {
     fn updated_narrow(&self, idx: Idx<Key>, in_loop: bool) -> Self {
         Self {
             value: self.value.clone(),
+            class_read: self.class_read,
             narrow: Some(FlowNarrow {
                 idx: FlowIdx::Key(idx),
             }),
@@ -1991,7 +2033,14 @@ impl Loop {
         }
         // Where the loop's back edges reach the head, a name the loop deletes is unset on the paths
         // that deleted it, besides any on which it was unset when the loop started.
-        let unset_nodes = match (self.deleted.get(name), info.initialized()) {
+        let deletion = self.deleted.get(name);
+        if let Some(&(node, _)) = deletion {
+            info.class_read = match info.class_read {
+                ClassRead::Resolved => ClassRead::UnlessDeleted(node),
+                ClassRead::Unchecked | ClassRead::UnlessDeleted(_) => ClassRead::Unchecked,
+            };
+        }
+        let unset_nodes = match (deletion, info.initialized()) {
             (Some((node, _)), InitializationStatus::Initialized) => Some(vec![*node]),
             (Some((node, _)), InitializationStatus::Deferred(mut nodes)) => {
                 nodes.push(*node);
@@ -5142,9 +5191,11 @@ impl Scopes {
         let delete_in = |entries: &mut Vec<(NameId, Option<FlowInfo>)>| {
             for (entry_id, info) in entries {
                 if *entry_id == id
-                    && let Some(value) = info.as_mut().and_then(|info| info.value.as_mut())
+                    && let Some(info) = info
+                    && let Some(value) = &mut info.value
                 {
                     value.style = FlowStyle::Uninitialized;
+                    info.class_read = ClassRead::Unchecked;
                 }
             }
         };
@@ -6743,7 +6794,13 @@ impl Scopes {
                         // Just assume the name is initialized without checking.
                         InitializationStatus::Initialized
                     } else {
-                        flow_info.initialized()
+                        match flow_info.class_read {
+                            ClassRead::Unchecked => flow_info.initialized(),
+                            ClassRead::Resolved => InitializationStatus::Initialized,
+                            ClassRead::UnlessDeleted(node) => {
+                                InitializationStatus::Deferred(vec![node])
+                            }
+                        }
                     };
                     // Because class body scopes are dynamic, if we're in a non-stub file
                     // and we know that the name is definitely not initialized, we should skip it.
@@ -7241,6 +7298,16 @@ impl<'a> BindingsBuilder<'a> {
         self.write_chain_entry(name, info);
     }
 
+    /// Remember a successful lookup without assigning to the class namespace.
+    pub(crate) fn narrow_class_fallback(&mut self, name: Hashed<&Name>, idx: Idx<Key>) {
+        let mut info = self.scopes.narrowed_entry(name, idx);
+        info.class_read = ClassRead::Resolved;
+        if let ScopeKind::Class(class) = &mut self.scopes.current_mut().kind {
+            class.fallback_names.insert((*name.key()).clone());
+        }
+        self.write_chain_entry(name, info);
+    }
+
     /// Track the write `idx` to an attribute or item of `name` in the current flow (see
     /// `Scopes::facet_written_entry`). A caller promises to create a binding for `idx`.
     pub(crate) fn write_facet_in_current_flow(&mut self, name: Hashed<&Name>, idx: Idx<Key>) {
@@ -7677,6 +7744,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// `info`, unset: a read of it reports the name as uninitialized.
     fn uninitialized(mut info: FlowInfo) -> FlowInfo {
+        info.class_read = ClassRead::Unchecked;
         if let Some(value) = &mut info.value {
             value.style = FlowStyle::Uninitialized;
         }
@@ -8354,6 +8422,11 @@ impl<'a> BindingsBuilder<'a> {
         // A single branch can read the global even when other paths still need a check.
         let separate_slot = matches!(&self.scopes.current().kind, ScopeKind::Class(class)
             if class.fallback_names.contains(name));
+        let (class_read, has_fallback) = if separate_slot {
+            ClassRead::merge(&merge_branches, n_unterminated_missing_branches != 0)
+        } else {
+            (ClassRead::Unchecked, false)
+        };
         let mut class_slots = Vec::new();
         for (position, merge_branch) in merge_branches.into_iter().enumerate() {
             let style =
@@ -8616,6 +8689,9 @@ impl<'a> BindingsBuilder<'a> {
             base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::ReassignmentOf)
         } else {
             let narrowed = match (value, base_idx) {
+                // `NarrowOf` promises the use-def walk that every branch leads back to the
+                // base. An enclosing read and a class assignment need not share a definition.
+                (Some(_), _) if has_fallback => None,
                 // At a loop exit the branches may narrow the head, not the entering value.
                 (Some(idx), Some(_)) if Some(idx) != base_value => Some(idx),
                 _ => base_idx,
@@ -8666,6 +8742,7 @@ impl<'a> BindingsBuilder<'a> {
             )
         };
         FlowInfo {
+            class_read,
             value: value.map(|idx| FlowValue {
                 idx,
                 style: compute_final_style(styles),
@@ -9095,6 +9172,7 @@ impl<'a> BindingsBuilder<'a> {
                             style: FlowStyle::Uninitialized,
                         }),
                         narrow: None,
+                        class_read: ClassRead::Unchecked,
                         chain: NarrowChain::default(),
                         loop_prior: FlowIdx::Key(unset),
                         facet_writes: None,
@@ -11104,6 +11182,32 @@ mod tests {
             info.initialized(),
             InitializationStatus::Initialized,
             "later reads are not reported"
+        );
+    }
+
+    #[test]
+    fn a_successful_class_lookup_only_settles_paths_that_made_it() {
+        let slot = FlowInfo::new_value(Idx::new(0), FlowStyle::PossiblyUninitialized);
+        let mut read = slot.clone();
+        read.class_read = ClassRead::Resolved;
+        let branch = |info| MergeBranchEntry {
+            flow_info: Some(info),
+            termination_key: None,
+            path: 0,
+        };
+        let resolved = [branch(read.clone())];
+        assert_eq!(
+            ClassRead::merge(&resolved, false),
+            (ClassRead::Resolved, true)
+        );
+        assert_eq!(
+            ClassRead::merge(&resolved, true),
+            (ClassRead::Unchecked, true)
+        );
+        // The branches share a binding, but the second path hasn't checked it.
+        assert_eq!(
+            ClassRead::merge(&[branch(read), branch(slot)], false),
+            (ClassRead::Unchecked, true),
         );
     }
 

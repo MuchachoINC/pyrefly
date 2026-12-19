@@ -1521,6 +1521,22 @@ pub(crate) struct FlowCheckpoint {
     pub(crate) before_narrowing: Idx<Key>,
 }
 
+/// A class body's read of a name that the class binds, where the class may have left the name
+/// unset: the class's value, joined with the module's or the builtins' binding of the name, which
+/// the read finds where the class has not set it (`LOAD_NAME`). Where termination keys decide
+/// whether the paths that leave the name unset reach the read, the module's binding joins only if
+/// one of them does.
+#[derive(Clone, Debug)]
+pub(crate) struct ClassFallback {
+    /// The class's value of the name.
+    pub(crate) class: Idx<Key>,
+    /// The module's or the builtins' binding of the name.
+    pub(crate) module: Idx<Key>,
+    /// The paths that leave the name unset in the class, where termination keys decide whether
+    /// they reach the read, or `None` where some of them do.
+    pub(crate) unset_nodes: Option<Box<[UnsetNodeId]>>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum BindingExpect {
     /// An expression where we need to check for type errors, but don't need the result type.
@@ -3334,6 +3350,9 @@ pub(crate) enum Binding {
     /// is, without solving the second key, so that a join that takes the second key only where the
     /// gate is live does not depend on it where the gate is dead.
     Gated(Box<(Idx<Key>, Idx<Key>)>),
+    /// A class body's read of a name that the class binds, where the class may have left the
+    /// name unset (see `ClassFallback`).
+    ClassFallback(Box<ClassFallback>),
     /// Resolves to `Never` when control never evaluates the test, because an earlier test in
     /// the chain is always true. Otherwise resolves to `Literal[True]` or `Literal[False]` when
     /// declarations settle the test's value in every environment, and to `bool` when they don't.
@@ -3705,6 +3724,12 @@ impl DisplayWith<Bindings> for Binding {
                 write!(f, "])")
             }
             Self::Gated(x) => write!(f, "Gated({}, {})", ctx.display(x.0), ctx.display(x.1)),
+            Self::ClassFallback(x) => write!(
+                f,
+                "ClassFallback({}, {})",
+                ctx.display(x.class),
+                ctx.display(x.module)
+            ),
             Self::SuppressedException(x) => {
                 write!(f, "SuppressedException([")?;
                 for (i, idx) in x.exits.iter().enumerate() {
@@ -3802,6 +3827,7 @@ impl Binding {
             | Binding::Phi(..)
             | Binding::LoopPhi(..)
             | Binding::Gated(..)
+            | Binding::ClassFallback(..)
             | Binding::Narrow(..)
             | Binding::Module(..)
             | Binding::NameAssign(..)
@@ -3918,6 +3944,7 @@ impl Binding {
             | Binding::ExceptionClass(_, _)
             | Binding::SuppressedException(_)
             | Binding::Gated(_)
+            | Binding::ClassFallback(_)
             | Binding::ContextExit(..)
             | Binding::BranchTest(_)
             | Binding::BranchEnd(_)
