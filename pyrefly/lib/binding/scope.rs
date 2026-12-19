@@ -8536,94 +8536,50 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             SmallSet::new()
         };
-        match value_idxs.len() {
-            // If there are no values, then this name isn't assigned at all
-            // and is only narrowed (it's most likely a capture, but could be
-            // a local if the code we're analyzing is buggy)
-            0 => {
-                let merged_idx = self.merge_idxs(
-                    name,
-                    branch_idxs,
-                    phi_key,
-                    loop_phi,
-                    base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
-                    &facet_writes,
-                    branch_infos.clone(),
-                    label,
-                );
-                FlowInfo {
-                    value: None,
-                    narrow: Some(FlowNarrow { idx: merged_idx }),
-                    chain: merged_chain(merged_idx, false),
-                    loop_prior: merged_loop_prior(merged_idx),
-                    facet_writes: self
-                        .scopes
-                        .facet_writes
-                        .extend(base_facet_writes, facet_writes),
-                }
-            }
-            // If there is exactly one value (after discarding the phi itself,
-            // for a loop), then the phi should be treated as a narrow, not a
-            // value, and the value should continue to point at upstream.
-            1 => {
-                let value = *value_idxs.first().unwrap();
-                // The branches narrow their shared value, which need not be the base's: every
-                // path out of a loop carries the value at the loop's head, while the merge's base
-                // is the flow entering the loop.
-                let narrowed = match (base_idx, base_value) {
-                    (Some(_), base_value) if base_value != Some(value) => Some(value),
-                    _ => base_idx,
-                };
-                let merged_idx = self.merge_idxs(
-                    name,
-                    branch_idxs,
-                    phi_key,
-                    loop_phi,
-                    narrowed.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
-                    &facet_writes,
-                    branch_infos.clone(),
-                    label,
-                );
-                FlowInfo {
-                    value: Some(FlowValue {
-                        idx: value,
-                        style: compute_final_style(styles),
-                    }),
-                    narrow: Some(FlowNarrow { idx: merged_idx }),
-                    chain: merged_chain(merged_idx, false),
-                    loop_prior: merged_loop_prior(merged_idx),
-                    facet_writes: self
-                        .scopes
-                        .facet_writes
-                        .extend(base_facet_writes, facet_writes),
-                }
-            }
-            // If there are multiple values, then the phi should be treated
-            // as a value (it may still include narrowed type information,
-            // but it is not reducible to just narrows).
-            _ => {
-                let merged_idx = self.merge_idxs(
-                    name,
-                    branch_idxs,
-                    phi_key,
-                    loop_phi,
-                    base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::ReassignmentOf),
-                    &facet_writes,
-                    branch_infos,
-                    label,
-                );
-                // The phi is a new value, whose facet writes start here.
-                FlowInfo {
-                    value: Some(FlowValue {
-                        idx: merged_idx,
-                        style: compute_final_style(styles),
-                    }),
-                    narrow: None,
-                    chain: merged_chain(merged_idx, true),
-                    loop_prior: merged_loop_prior(merged_idx),
-                    facet_writes: None,
-                }
-            }
+        // With at most one stored value the branches only narrow it. With none, the
+        // name can still refer to a value in an enclosing scope.
+        let reassigned = value_idxs.len() > 1;
+        let value = value_idxs.first().copied();
+        let join_style = if reassigned {
+            base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::ReassignmentOf)
+        } else {
+            let narrowed = match (value, base_idx) {
+                // At a loop exit the branches may narrow the head, not the entering value.
+                (Some(idx), Some(_)) if Some(idx) != base_value => Some(idx),
+                _ => base_idx,
+            };
+            narrowed.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf)
+        };
+        let merged = self.merge_idxs(
+            name,
+            branch_idxs,
+            phi_key,
+            loop_phi,
+            join_style,
+            &facet_writes,
+            branch_infos,
+            label,
+        );
+        let (value, facet_writes) = if reassigned {
+            // A new value starts its own chain of facet writes.
+            (Some(merged), None)
+        } else {
+            (
+                value,
+                self.scopes
+                    .facet_writes
+                    .extend(base_facet_writes, facet_writes),
+            )
+        };
+        FlowInfo {
+            value: value.map(|idx| FlowValue {
+                idx,
+                style: compute_final_style(styles),
+            }),
+            narrow: (!reassigned).then_some(FlowNarrow { idx: merged }),
+            chain: merged_chain(merged, reassigned),
+            loop_prior: merged_loop_prior(merged),
+            facet_writes,
         }
     }
 
