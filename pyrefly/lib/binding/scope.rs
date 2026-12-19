@@ -1530,6 +1530,9 @@ struct ScopeClass {
     classmethod_receivers: Option<Box<ClassmethodReceiverState>>,
     /// Attributes that `__new__` assigns on the instance it creates.
     attributes_set_on_new_instance: SmallSet<Name>,
+    /// Only names read through a fallback can need separate joins for the read and the
+    /// class attribute. This says nothing about whether a read succeeds on a given path.
+    fallback_names: SmallSet<Name>,
     nn_module_registrations: NNModuleRegistrations,
     has_protocol_base: bool,
     docstring_range: Option<TextRange>,
@@ -1549,6 +1552,7 @@ impl ScopeClass {
             attributes_from_other_methods: SmallMap::new(),
             classmethod_receivers: None,
             attributes_set_on_new_instance: SmallSet::new(),
+            fallback_names: SmallSet::new(),
             nn_module_registrations: SmallMap::new(),
             has_protocol_base,
             docstring_range,
@@ -8195,7 +8199,17 @@ impl<'a> BindingsBuilder<'a> {
                     written_facets,
                 ),
             };
-            self.insert_binding_idx(phi_idx, binding);
+            // A class slot can refer to an enclosing loop's slot, which is not known yet.
+            match binding {
+                Binding::Phi(JoinStyle::SimpleMerge, branches, None)
+                    if matches!(self.idx_to_key(phi_idx), Key::ClassSlot(_)) =>
+                {
+                    self.class_slots.push((phi_idx, branches));
+                }
+                binding => {
+                    self.insert_binding_idx(phi_idx, binding);
+                }
+            }
             FlowIdx::Key(phi_idx)
         }
     }
@@ -8337,6 +8351,10 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             None
         };
+        // A single branch can read the global even when other paths still need a check.
+        let separate_slot = matches!(&self.scopes.current().kind, ScopeKind::Class(class)
+            if class.fallback_names.contains(name));
+        let mut class_slots = Vec::new();
         for (position, merge_branch) in merge_branches.into_iter().enumerate() {
             let style =
                 merge_branch
@@ -8446,6 +8464,9 @@ impl<'a> BindingsBuilder<'a> {
                         }
                     } else {
                         value_idxs.insert(value_idx);
+                        if separate_slot {
+                            class_slots.push((value_idx, reach));
+                        }
                     }
                     (Some((v.idx, v.style)), keeps_phi)
                 }
@@ -8601,6 +8622,28 @@ impl<'a> BindingsBuilder<'a> {
             };
             narrowed.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf)
         };
+        // Usually the read and the stored value share the same join. Only a class-body
+        // read can include a value that was never assigned to the class attribute.
+        let slot = if reassigned && separate_slot {
+            let key = self.idx_for_promise(Key::ClassSlot(Box::new((name.clone(), phi_key.range))));
+            let entering = base_value.filter(|idx| loop_phi.is_some() && value_idxs.contains(idx));
+            Some(self.merge_idxs(
+                name,
+                value_idxs,
+                PhiKey {
+                    range: phi_key.range,
+                    promised: Some(key),
+                    loop_head: None,
+                },
+                entering.map(|idx| (idx, idx)),
+                JoinStyle::SimpleMerge,
+                &facet_writes,
+                class_slots,
+                label,
+            ))
+        } else {
+            None
+        };
         let merged = self.merge_idxs(
             name,
             branch_idxs,
@@ -8613,7 +8656,7 @@ impl<'a> BindingsBuilder<'a> {
         );
         let (value, facet_writes) = if reassigned {
             // A new value starts its own chain of facet writes.
-            (Some(merged), None)
+            (Some(slot.unwrap_or(merged)), None)
         } else {
             (
                 value,
@@ -8627,7 +8670,7 @@ impl<'a> BindingsBuilder<'a> {
                 idx,
                 style: compute_final_style(styles),
             }),
-            narrow: (!reassigned).then_some(FlowNarrow { idx: merged }),
+            narrow: (!reassigned || slot.is_some()).then_some(FlowNarrow { idx: merged }),
             chain: merged_chain(merged, reassigned),
             loop_prior: merged_loop_prior(merged),
             facet_writes,

@@ -730,6 +730,9 @@ pub(crate) struct BindingsBuilder<'a> {
     /// clauses or its `finally` body start from, the key of the name's value at the start of the
     /// statement.
     raise_join_starts: SmallMap<Idx<Key>, Idx<Key>>,
+    /// Joins of class assignments. A branch can refer to the head of an open loop, whose
+    /// own class slot is not known until the loop closes.
+    pub(crate) class_slots: Vec<(Idx<Key>, Box<[BranchInfo]>)>,
     /// See `Bindings::first_use_join`.
     first_use_joins: SmallMap<Idx<Key>, Idx<Key>>,
     /// Yield and yield-from indices for lambdas that contain yields.
@@ -1445,6 +1448,7 @@ impl Bindings {
             walrus_targets: Vec::new(),
             promoted_reads: SmallMap::new(),
             raise_join_starts: SmallMap::new(),
+            class_slots: Vec::new(),
             first_use_joins: SmallMap::new(),
             lambda_yield_keys: Vec::new(),
             owned_lambda_params: SmallMap::new(),
@@ -1492,6 +1496,18 @@ impl Bindings {
         builder.stmts(x.body, &NestingContext::toplevel());
         assert_eq!(builder.scopes.loop_depth(), 0);
 
+        // A loop-head phi used inside its loop stands for the read. For a class field
+        // follow the corresponding join of assignments, not the module fallback.
+        for (key, mut branches) in mem::take(&mut builder.class_slots) {
+            for branch in &mut branches {
+                if let Key::Phi(pair) = builder.idx_to_key(branch.value_key)
+                    && let Some(slot) = builder.promised_idx(&Key::ClassSlot(pair.clone()))
+                {
+                    branch.value_key = slot;
+                }
+            }
+            builder.insert_binding_idx(key, Binding::Phi(JoinStyle::SimpleMerge, branches, None));
+        }
         builder.bind_deferred_captures();
         builder.process_deferred_bound_names();
         builder.report_circular_annotations();

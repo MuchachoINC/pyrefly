@@ -978,6 +978,8 @@ pub(crate) enum Key {
     /// I am a checkpoint of a long chain of narrows and merges of a name, after the narrow with
     /// this key and at its range (see `Binding::FlowCheckpoint`).
     FlowCheckpoint(Box<(Idx<Key>, TextRange)>),
+    /// The assignments to a class slot when the read at the same join also sees a global.
+    ClassSlot(Box<(Name, TextRange)>),
     /// I am the result of narrowing a type. The two ranges are the range at which the operation is
     /// defined and the one at which it is used. For example, in:
     ///   if x is None:
@@ -1070,7 +1072,7 @@ impl Ranged for Key {
             Self::ContextValue(r) => *r,
             Self::ContextExit(r) => *r,
             Self::MatchSubject(r) => *r,
-            Self::Phi(x) => x.1,
+            Self::Phi(x) | Self::ClassSlot(x) => x.1,
             Self::Narrow(x) => x.1,
             Self::Anywhere(x) => x.1,
             Self::SuperInstance(r) => *r,
@@ -1142,6 +1144,7 @@ impl DisplayWith<Module> for Key {
             Self::ContextExit(r) => write!(f, "Key::ContextExit({})", ctx.display(r)),
             Self::MatchSubject(r) => write!(f, "Key::MatchSubject({})", ctx.display(r)),
             Self::Phi(x) => write!(f, "Key::Phi({} {})", x.0, ctx.display(&x.1)),
+            Self::ClassSlot(x) => write!(f, "Key::ClassSlot({} {})", x.0, ctx.display(&x.1)),
             Self::Narrow(x) => {
                 write!(
                     f,
