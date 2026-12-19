@@ -3256,3 +3256,32 @@ def f(c: bool, y: int | None) -> None:
     );
     testcase_for_macro(TestEnv::new(), &contents, file!(), line!())
 }
+
+// A handler read and the loop head can refer back to each other through a raise join.
+testcase!(
+    test_class_loop_read_through_a_raise_join,
+    r#"
+from contextlib import nullcontext
+
+def flag() -> bool: ...
+
+class Foo:
+    while flag():
+        try:
+            if flag():
+                x = 1
+                raise ValueError
+            raise ValueError
+        except ValueError:
+            print(x)  # E: `x` may be uninitialized
+
+class Bar:
+    while flag():
+        with nullcontext():
+            try:
+                if flag():
+                    x = 1
+            finally:
+                del x  # E: `x` may be uninitialized
+"#,
+);

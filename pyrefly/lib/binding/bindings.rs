@@ -3470,25 +3470,23 @@ impl<'a> BindingsBuilder<'a> {
         // it: solving a checkpoint solves its chain's previous checkpoint first, which bounds the
         // recursion through the chain (see `MAX_FLOW_NARROW_DEPTH`).
         let mut checkpoint = None;
-
-        loop {
-            if seen.contains(&current) {
-                return (start_idx, None);
-            }
-            seen.insert(current);
-
+        // A handler can read the value entering a loop through a join that the loop
+        // itself carries back to its head. All edges must share one cycle check.
+        let mut default = None;
+        let mut join = None;
+        while seen.insert(current) {
             match self.idx_to_binding(current) {
                 Some(Binding::NameAssign(na)) if na.def_idx.is_some() => {
-                    return (current, Some((current, na.first_use.clone())));
+                    return (
+                        join.unwrap_or(current),
+                        Some((current, na.first_use.clone())),
+                    );
                 }
-                // The head of a loop whose back edges only wrote facets of the value entering the
-                // loop holds that value, so a read there is a use of it, as it is of a head that
-                // joins no back edge.
+                // A loop that only writes facets preserves the entering definition. Unless
+                // we find a partial type, the read still sees the head and its facet writes.
                 Some(Binding::LoopPhi(phi)) if phi.written_facets.is_some() => {
-                    return match self.follow_to_partial_type(phi.entering) {
-                        (def_idx, Some(partial)) => (def_idx, Some(partial)),
-                        (_, None) => (checkpoint.unwrap_or(current), None),
-                    };
+                    default.get_or_insert(checkpoint.take().unwrap_or(current));
+                    current = phi.entering;
                 }
                 Some(binding) if let Some(target) = binding.forward_target() => {
                     if matches!(binding, Binding::FlowCheckpoint(..)) {
@@ -3496,23 +3494,21 @@ impl<'a> BindingsBuilder<'a> {
                     }
                     current = target;
                 }
-                // An `except` clause or a `finally` body sees a value that its `try` statement
-                // held at its start through the join of the states where the body may raise, so
-                // a read there is a use of the value too, but it reads the join.
+                // A handler can pin a partial type through the first raise join on its path,
+                // but it must read the join, not just the definition at the start of the try.
                 Some(Binding::Phi(_, branches, _))
                     if let Some(&start) = self.raise_join_starts.get(&current)
                         && branches.iter().any(|branch| branch.value_key == start) =>
                 {
-                    return (
-                        checkpoint.unwrap_or(current),
-                        self.follow_to_partial_type(start).1,
-                    );
+                    let target = checkpoint.take().unwrap_or(current);
+                    default.get_or_insert(target);
+                    join.get_or_insert(target);
+                    current = start;
                 }
-                _ => {
-                    return (checkpoint.unwrap_or(current), None);
-                }
+                _ => return (default.or(checkpoint).unwrap_or(current), None),
             }
         }
+        (default.unwrap_or(start_idx), None)
     }
 
     /// Follow Forward chains to find a TypeAlias binding.
