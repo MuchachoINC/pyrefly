@@ -1606,7 +1606,7 @@ impl Bindings {
             builder.record_used_imports_from_dunder_all_names(exported_names.iter());
         }
 
-        let unused_imports = builder.scopes.collect_module_unused_imports();
+        let unused_imports = builder.scopes.take_unused_imports();
         builder.record_unused_imports(unused_imports);
         let labels = builder.scopes.take_labels().into_boxed_slice();
         let written_facets = builder.scopes.take_written_facets().into_boxed_slice();
@@ -2040,7 +2040,7 @@ impl<'a> BindingsBuilder<'a> {
     {
         for name in dunder_all_names {
             if self.scopes.has_import_name(name) {
-                self.scopes.mark_import_used(name);
+                self.scopes.mark_import_used(Hashed::new(name));
             }
         }
     }
@@ -3159,9 +3159,7 @@ impl<'a> BindingsBuilder<'a> {
                 initialized,
             } => {
                 // Mark as used (this must happen during traversal for unused-variable detection)
-                self.scopes.mark_parameter_used(name.key());
-                self.scopes.mark_import_used(name.key());
-                self.scopes.mark_variable_used(name.key(), value_idx);
+                self.scopes.mark_used(name, value_idx);
                 let found = idx;
                 let idx = self.flow_idx_key(name.key(), idx);
                 let value_idx = value_idx.map(|value_idx| self.flow_idx_key(name.key(), value_idx));
@@ -3212,9 +3210,7 @@ impl<'a> BindingsBuilder<'a> {
                 is_class_scope,
                 implicit_import_module,
             } => {
-                self.scopes.mark_parameter_used(name.key());
-                self.scopes.mark_import_used(name.key());
-                self.scopes.mark_variable_used(name.key(), None);
+                self.scopes.mark_used(name, None);
                 let idx = self.idx_for_promise(key);
                 if let Some(module) = implicit_import_module {
                     self.insert_implicit_import_binding(idx, module, name.key());

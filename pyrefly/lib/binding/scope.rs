@@ -2681,11 +2681,9 @@ pub(crate) struct Scope {
     /// merge flows, including boolean ops, ternary operators, if and match statements,
     /// and exception handlers
     forks: Vec<Fork>,
-    /// Tracking imports in the current scope (module-level only)
-    imports: SmallMap<Name, ImportUsage>,
     /// Whether `from __future__ import annotations` is present (module-level only)
     has_future_annotations: bool,
-    /// Tracking variables in the current scope (module, function, and method scopes)
+    /// Only functions and methods report unused local variables.
     variables: SmallMap<Name, VariableUsage>,
     /// Depth of finally blocks we're in. Resets in new function scopes (PEP 765).
     finally_depth: usize,
@@ -2782,7 +2780,6 @@ impl Scope {
             kind,
             loops: Default::default(),
             forks: Default::default(),
-            imports: SmallMap::new(),
             has_future_annotations: false,
             variables: SmallMap::new(),
             finally_depth: 0,
@@ -3218,6 +3215,8 @@ pub(crate) struct Scopes {
     /// In the module beneath a partial shape-stub file, the names that the file also defines, with
     /// the bindings of the file's definitions, which reads of the names from module scope see.
     overlay_imports: SmallMap<Name, Idx<Key>>,
+    /// Only module-level imports are checked for unused imports.
+    imports: SmallMap<Name, ImportUsage>,
     /// The number of `try` statements with raise points open in any scope, so that code outside
     /// them skips looking for one.
     open_raise_regions: usize,
@@ -3241,6 +3240,7 @@ impl Scopes {
             facet_writes: FacetWrites::default(),
             written_facets: Vec::new(),
             overlay_imports: SmallMap::new(),
+            imports: SmallMap::new(),
             open_raise_regions: 0,
         }
     }
@@ -4336,20 +4336,11 @@ impl Scopes {
     }
 
     pub(crate) fn has_import_name(&self, name: &Name) -> bool {
-        let module_scope = self.scopes.first();
-
-        match module_scope.scope.kind {
-            ScopeKind::Module => module_scope.scope.imports.contains_key(name),
-            _ => false,
-        }
+        self.imports.contains_key(name)
     }
 
-    pub(crate) fn collect_module_unused_imports(&self) -> Vec<UnusedImport> {
-        let module_scope = self.scopes.first();
-        if !matches!(module_scope.scope.kind, ScopeKind::Module) {
-            return Vec::new();
-        }
-        Self::collect_unused_imports(module_scope.scope.imports.clone())
+    pub(crate) fn take_unused_imports(&mut self) -> Vec<UnusedImport> {
+        Self::collect_unused_imports(mem::take(&mut self.imports))
     }
 
     /// Initialize the current scope's static definitions from its statements, returning the
@@ -5736,17 +5727,6 @@ impl Scopes {
         }
     }
 
-    pub(crate) fn mark_parameter_used(&mut self, name: &Name) {
-        for scope in self.iter_rev_mut() {
-            if let Some(parameters) = scope.parameters_mut()
-                && let Some(info) = parameters.get_mut(name)
-            {
-                info.used = true;
-                break;
-            }
-        }
-    }
-
     fn is_parameter_used(&self, name: &Name) -> bool {
         match &self.current().kind {
             ScopeKind::Function(scope) => {
@@ -5838,7 +5818,7 @@ impl Scopes {
 
     fn register_import_internal(&mut self, name: &Identifier, skip_unused_check: bool) {
         if matches!(self.current().kind, ScopeKind::Module) {
-            self.current_mut().imports.insert(
+            self.imports.insert(
                 name.id.clone(),
                 ImportUsage {
                     range: name.range,
@@ -5849,22 +5829,16 @@ impl Scopes {
         }
     }
 
-    pub(crate) fn mark_import_used(&mut self, name: &Name) {
-        for scope in self.iter_rev_mut() {
-            if let Some(info) = scope.imports.get_mut(name) {
-                info.used = true;
-                break;
-            }
+    pub(crate) fn mark_import_used(&mut self, name: Hashed<&Name>) {
+        if let Some(info) = self.imports.get_mut_hashed(name) {
+            info.used = true;
         }
     }
 
     pub(crate) fn register_variable(&mut self, name: &Identifier) {
-        // Track variables in Module, Function, and Method scopes.
-        // Module-level variables won't be reported as unused since they can be imported
-        // by other modules, but function/method-level variables will be reported.
         if matches!(
             self.current().kind,
-            ScopeKind::Module | ScopeKind::Function(_) | ScopeKind::Method(_)
+            ScopeKind::Function(_) | ScopeKind::Method(_)
         ) {
             // Don't track variables declared as `global` or `nonlocal` — they are
             // visible to other scopes and can't be considered locally unused.
@@ -5895,19 +5869,34 @@ impl Scopes {
         }
     }
 
-    /// `value_idx` is the value the read resolved to in the current flow, if any.
-    pub(crate) fn mark_variable_used(&mut self, name: &Name, value_idx: Option<FlowIdx>) {
+    /// A read marks the nearest parameter and nearest variable independently: they
+    /// need not be in the same scope. Imports are always tracked at module scope.
+    pub(crate) fn mark_used(&mut self, name: Hashed<&Name>, value_idx: Option<FlowIdx>) {
+        self.mark_import_used(name);
+        let mut parameter = false;
+        let mut variable = false;
         for scope in self.iter_rev_mut() {
-            if let Some(info) = scope.variables.get_mut(name) {
+            let Some(parameters) = scope.parameters_mut() else {
+                continue;
+            };
+            if !parameter && let Some(info) = parameters.get_mut_hashed(name) {
                 info.used = true;
-                break;
+                parameter = true;
             }
-            if let Some(FlowIdx::Key(idx)) = value_idx {
-                for active in scope.loops.iter_mut() {
-                    if active.carried_phis.contains(&idx) {
-                        active.carried_reads.insert(name.clone());
+            if !variable {
+                if let Some(info) = scope.variables.get_mut_hashed(name) {
+                    info.used = true;
+                    variable = true;
+                } else if let Some(FlowIdx::Key(idx)) = value_idx {
+                    for active in &mut scope.loops {
+                        if active.carried_phis.contains(&idx) {
+                            active.carried_reads.insert(name.into_key().clone());
+                        }
                     }
                 }
+            }
+            if parameter && variable {
+                break;
             }
         }
     }
