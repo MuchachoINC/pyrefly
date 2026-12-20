@@ -507,9 +507,6 @@ impl<'a> BindingsBuilder<'a> {
                     && (is_module_scope || self.scopes.is_defined_at_module_scope(&name.id))
                     && !is_constant_name(&name.id)
                     && !self.scopes.is_final_at_module_scope(&name.id);
-                if promote {
-                    self.promote_ranges.insert(name.range);
-                }
                 self.defer_bound_name(
                     short_name,
                     lookup_result_idx,

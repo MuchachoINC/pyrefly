@@ -120,6 +120,7 @@ use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::Keyed;
 use crate::binding::binding::LambdaParamId;
+use crate::binding::binding::ReadEntry;
 use crate::binding::bindings::BindingEntry;
 use crate::binding::bindings::BindingTable;
 use crate::binding::bindings::Bindings;
@@ -4209,14 +4210,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// The type of the read of a name at `read`: the answer of its target (`Bindings::read`).
     pub(crate) fn get_read(&self, read: ShortIdentifier) -> &'answer TypeInfo {
-        let target = self.bindings().read_target(read).unwrap_or_else(|| {
+        self.get_idx(self.read_entry(read).target)
+    }
+
+    pub(crate) fn read_entry(&self, read: ShortIdentifier) -> &ReadEntry {
+        self.bindings().read(read).unwrap_or_else(|| {
             panic!(
                 "Internal error: read not found, module `{}`, path `{}`, read {read:?}",
                 self.module().name(),
                 self.module().path(),
             )
-        });
-        self.get_idx(target)
+        })
     }
 
     pub(crate) fn get_hashed_opt<K: Solve<Ans>>(&self, k: Hashed<&K>) -> Option<&'answer K::Answer>

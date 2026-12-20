@@ -1995,6 +1995,9 @@ pub(crate) enum ReadInitialization {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReadEntry {
     pub(crate) target: Idx<Key>,
+    /// Promote the expression result even if the read itself needs a different
+    /// binding, e.g. a forward to the first use of a partial type.
+    pub(crate) promote: bool,
     pub(crate) kind: ReadKind,
     #[cfg_attr(
         not(test),

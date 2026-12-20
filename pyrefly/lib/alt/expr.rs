@@ -1138,7 +1138,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if Ast::is_synthesized_empty_name(x) {
             TypeInfo::of_ty(self.heap.mk_any_error())
         } else {
-            let mut result = self.get_read(ShortIdentifier::expr_name(x)).clone();
+            let read = self.read_entry(ShortIdentifier::expr_name(x));
+            let mut result = self.get_idx(read.target).clone();
             if type_form_context.is_some()
                 && let Some(fallback) = self.class_scope_fallback(result.ty(), x.range)
             {
@@ -1192,7 +1193,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
             // Complements PromoteForward for seeded captures.
-            if self.bindings().should_promote_at_range(x.range) {
+            if read.promote {
                 result.map_ty(|ty| ty.promote_shallow(self.stdlib))
             } else {
                 result
