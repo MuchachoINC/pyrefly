@@ -36,7 +36,7 @@ a: Solutions
 b: Answers
 c: Exports
 
-(117 builtin demands hidden)
+(114 builtin demands hidden)
 a -> b::Exports(is_special_export)
 a -> b::Load(module_exists)
 a -> b::Exports(export_exists)
@@ -50,9 +50,6 @@ a -> b::KeyClassMro(ClassDefId(2846146646163701))
   b -> abc::Exports(is_implicit_reexport)
   b -> abc::Exports(get_deprecated)
   b -> abc::KeyExport(Name("ABC"))
-    abc -> _typeshed::Exports(is_special_export)
-    abc -> _typeshed::Exports(is_special_export)
-    abc -> _typeshed::Exports(is_special_export)
     abc -> _typeshed::Exports(is_special_export)
   b -> abc::KeyClassBaseType(ClassDefId(2697262749558013))
   b -> abc::KeyClassMetadata(ClassDefId(2697262749558013))

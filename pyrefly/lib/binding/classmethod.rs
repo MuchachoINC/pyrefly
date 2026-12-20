@@ -100,8 +100,15 @@ impl BindingsBuilder<'_> {
         {
             return None;
         }
-        self.scopes
-            .as_special_export(name, base, self.module_info.name(), self.lookup)
+        match base {
+            Some(base) => self
+                .scopes
+                .special_export_attribute(base, name, self.lookup),
+            None => {
+                self.scopes
+                    .special_export_name(name, self.module_info.name(), self.lookup, |_| None)
+            }
+        }
     }
 
     /// Enter an eager class body and retain the enclosing class's tracking mode.

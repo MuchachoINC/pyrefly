@@ -2549,6 +2549,7 @@ impl<'a> Transaction<'a> {
             transaction: self,
             module_data,
             deferred_deps: RefCell::new(FxHashMap::default()),
+            special_exports: RefCell::default(),
         }
     }
 
@@ -3733,6 +3734,10 @@ pub(crate) struct TransactionHandle<'a> {
     /// target's handle again.
     /// Entries are removed only when the handle is dropped.
     deferred_deps: RefCell<FxHashMap<ExactModuleKey, DeferredDeps<'a>>>,
+    /// Repeated calls to an imported function ask the same question about its identity.
+    /// The first lookup records dependencies on every re-export in the chain. Both the
+    /// result and those dependencies are good for the lifetime of this step.
+    special_exports: RefCell<FxHashMap<(ModuleName, Name), Option<SpecialExport>>>,
 }
 
 /// Dependencies of a `TransactionHandle`'s module on one target module, not yet
@@ -3997,6 +4002,49 @@ impl<'a> TransactionHandle<'a> {
         finding
     }
 
+    fn resolve_special_export(
+        &self,
+        mut module: ModuleName,
+        mut name: Name,
+    ) -> Option<SpecialExport> {
+        let mut seen = FxHashSet::default();
+
+        loop {
+            let next = self.with_exports(
+                module,
+                |exports, lookup| match exports.exports(lookup).get(&name)? {
+                    ExportLocation::ThisModule(export) => {
+                        Some(ExportStep::Resolved(export.special_export))
+                    }
+                    ExportLocation::OtherModule(other_module, original_name) => {
+                        Some(ExportStep::Redirect(*other_module, original_name.clone()))
+                    }
+                },
+                ModuleDep::IsSpecialExport(name.clone()),
+            )??;
+
+            match next {
+                ExportStep::Resolved(special) => return special,
+                ExportStep::Redirect(other_module, original_name) => {
+                    // Only redirects can form cycles. Re-entering a module under a
+                    // different name is not a cycle.
+                    if !seen.insert((module, name.clone())) {
+                        return None;
+                    }
+                    if let Some(original_name) = original_name {
+                        name = original_name;
+                    }
+                    module = other_module;
+                    if let Some(special) = SpecialExport::new(&name)
+                        && special.defined_in(module)
+                    {
+                        return Some(special);
+                    }
+                }
+            }
+        }
+    }
+
     /// Helper to get exports for a module with the correct lookup context.
     fn with_exports<T>(
         &self,
@@ -4016,6 +4064,7 @@ impl<'a> TransactionHandle<'a> {
             transaction: self.transaction,
             module_data,
             deferred_deps: RefCell::new(FxHashMap::default()),
+            special_exports: RefCell::default(),
         };
         Some(f(&exports, &lookup))
     }
@@ -4354,46 +4403,19 @@ impl<'a> LookupExport for TransactionHandle<'a> {
         )?
     }
 
-    fn is_special_export(&self, mut module: ModuleName, name: &Name) -> Option<SpecialExport> {
-        let mut seen = HashSet::new();
-        let mut name = name.clone();
-
-        loop {
-            if let Some(special) = SpecialExport::new(&name)
-                && special.defined_in(module)
-            {
-                return Some(special);
-            }
-
-            // A chain may pass through a module more than once under different
-            // names, so only a repeated (module, name) pair is a real cycle.
-            if !seen.insert((module, name.clone())) {
-                return None;
-            }
-
-            let next = self.with_exports(
-                module,
-                |exports, lookup| match exports.exports(lookup).get(&name)? {
-                    ExportLocation::ThisModule(export) => {
-                        Some(ExportStep::Resolved(export.special_export))
-                    }
-                    ExportLocation::OtherModule(other_module, original_name) => {
-                        Some(ExportStep::Redirect(*other_module, original_name.clone()))
-                    }
-                },
-                ModuleDep::IsSpecialExport(name.clone()),
-            )??;
-
-            match next {
-                ExportStep::Resolved(special) => return special,
-                ExportStep::Redirect(other_module, original_name) => {
-                    if let Some(original_name) = original_name {
-                        name = original_name.clone();
-                    }
-                    module = other_module;
-                }
-            }
+    fn is_special_export(&self, module: ModuleName, name: &Name) -> Option<SpecialExport> {
+        if let Some(special) = SpecialExport::new(name)
+            && special.defined_in(module)
+        {
+            return Some(special);
         }
+        let key = (module, name.clone());
+        if let Some(result) = self.special_exports.borrow().get(&key) {
+            return *result;
+        }
+        let result = self.resolve_special_export(module, name.clone());
+        self.special_exports.borrow_mut().insert(key, result);
+        result
     }
 
     fn export_origin(&self, mut module: ModuleName, name: &Name) -> ExportOrigin {

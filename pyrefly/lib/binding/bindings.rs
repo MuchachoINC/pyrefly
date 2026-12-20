@@ -2679,11 +2679,9 @@ impl<'a> BindingsBuilder<'a> {
     /// Recorded reads use their original bindings; an unresolved recorded read never falls
     /// back to the current scope. Reads not yet bound are resolved from the current scope.
     pub(crate) fn as_special_export(&self, e: &Expr) -> Option<SpecialExport> {
-        let mut visited_names: SmallSet<Name> = SmallSet::new();
         let mut visited_keys: SmallSet<Idx<Key>> = SmallSet::new();
         let mut resolved = SmallMap::new();
-        let special =
-            self.as_special_export_inner(e, &mut visited_names, &mut visited_keys, &mut resolved)?;
+        let special = self.as_special_export_inner(e, &mut visited_keys, &mut resolved)?;
         // A read here of a name that resolves to a builtin may see another value of the name by the
         // time it runs.
         static BUILTINS: LazyLock<ModuleName> = LazyLock::new(ModuleName::builtins);
@@ -2709,7 +2707,6 @@ impl<'a> BindingsBuilder<'a> {
     fn as_special_export_inner(
         &self,
         e: &Expr,
-        visited_names: &mut SmallSet<Name>,
         visited_keys: &mut SmallSet<Idx<Key>>,
         resolved: &mut SmallMap<Idx<Key>, SpecialExport>,
     ) -> Option<SpecialExport> {
@@ -2718,26 +2715,14 @@ impl<'a> BindingsBuilder<'a> {
                 if let Some(idx) = self.binding_idx_at_name_read(ShortIdentifier::expr_name(name)) {
                     // Recorded reads retain their original value even when the name is rebound.
                     // Binding keys, rather than symbolic names, identify cycles on this path.
-                    return self.special_export_from_binding_idx(
-                        idx,
-                        visited_names,
-                        visited_keys,
-                        resolved,
-                    );
+                    return self.special_export_from_binding_idx(idx, visited_keys, resolved);
                 }
-                if !visited_names.insert(name.id.clone()) {
-                    return None;
-                }
-                self.scopes
-                    .as_special_export(&name.id, None, self.module_info.name(), self.lookup)
-                    .or_else(|| {
-                        self.special_export_via_alias(
-                            &name.id,
-                            visited_names,
-                            visited_keys,
-                            resolved,
-                        )
-                    })
+                self.scopes.special_export_name(
+                    &name.id,
+                    self.module_info.name(),
+                    self.lookup,
+                    |idx| self.special_export_from_binding_idx(idx, visited_keys, resolved),
+                )
             }
             Expr::Attribute(ExprAttribute {
                 value, attr: name, ..
@@ -2772,12 +2757,8 @@ impl<'a> BindingsBuilder<'a> {
                     }
                     return None;
                 }
-                self.scopes.as_special_export(
-                    &name.id,
-                    Some(&base_name.id),
-                    self.module_info.name(),
-                    self.lookup,
-                )
+                self.scopes
+                    .special_export_attribute(&base_name.id, &name.id, self.lookup)
             }
             _ => None,
         }
@@ -2806,50 +2787,15 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    fn special_export_via_alias(
-        &self,
-        name: &Name,
-        visited_names: &mut SmallSet<Name>,
-        visited_keys: &mut SmallSet<Idx<Key>>,
-        resolved: &mut SmallMap<Idx<Key>, SpecialExport>,
-    ) -> Option<SpecialExport> {
-        let (idx, style) = self.scopes.binding_idx_for_name(name)?;
-        // A loop-head phi has no binding until its loop ends.
-        let FlowIdx::Key(idx) = idx else {
-            return None;
-        };
-        match style {
-            FlowStyle::Other
-            | FlowStyle::ClassField { .. }
-            | FlowStyle::PossiblyUninitialized
-            | FlowStyle::MaybeInitialized(_)
-            | FlowStyle::Uninitialized => {
-                self.special_export_from_binding_idx(idx, visited_names, visited_keys, resolved)
-            }
-            FlowStyle::MergeableImport(_)
-            | FlowStyle::Import(..)
-            | FlowStyle::ImportAs(_)
-            | FlowStyle::FunctionDef { .. }
-            // A non-pristine `ClassDef` (a same-scope reassignment of a name
-            // originally introduced by a class definition) still binds the
-            // name to a class-shaped value, so it is not itself a
-            // special-export alias for typing constructs like `TypeVar`.
-            | FlowStyle::ClassDef { .. }
-            | FlowStyle::LoopRecursion => None,
-        }
-    }
-
+    /// Both recorded reads and aliases found in the current scope recurse through
+    /// binding keys. Since the scope stays fixed, a cycle always repeats a key.
     fn special_export_from_binding_idx(
         &self,
         mut idx: Idx<Key>,
-        visited_names: &mut SmallSet<Name>,
         visited_keys: &mut SmallSet<Idx<Key>>,
         resolved: &mut SmallMap<Idx<Key>, SpecialExport>,
     ) -> Option<SpecialExport> {
         for _ in 0..16 {
-            if !visited_keys.insert(idx) {
-                return None;
-            }
             let binding = self.idx_to_binding(idx)?;
             if let Some(parent) = self.special_export_identity_parent(binding) {
                 idx = parent;
@@ -2861,15 +2807,10 @@ impl<'a> BindingsBuilder<'a> {
                     // class-shaped name; the receiver semantics keep the
                     // visible identity, so a rebind RHS like `Optional`
                     // does not alias this name to the special export.
-                    if x.receiver_idx.is_some() {
+                    if x.receiver_idx.is_some() || !visited_keys.insert(idx) {
                         return None;
                     }
-                    return self.as_special_export_inner(
-                        &x.expr,
-                        visited_names,
-                        visited_keys,
-                        resolved,
-                    );
+                    return self.as_special_export_inner(&x.expr, visited_keys, resolved);
                 }
                 Binding::Import(x) => {
                     return self.lookup.is_special_export(x.module, &x.name);
@@ -2883,6 +2824,9 @@ impl<'a> BindingsBuilder<'a> {
                     return SpecialExport::new(name);
                 }
                 Binding::Phi(_, branches, _) => {
+                    if !visited_keys.insert(idx) {
+                        return None;
+                    }
                     // Every branch must resolve to the same special export (e.g. try/except
                     // importing Literal from typing vs typing_extensions). A branch that is
                     // not a special export means the name may be an ordinary object.
@@ -2892,12 +2836,10 @@ impl<'a> BindingsBuilder<'a> {
                             *export
                         } else {
                             // Siblings may share ancestors without forming a cycle. Each branch
-                            // inherits only the bindings and names on the current traversal path.
-                            let mut branch_names = visited_names.clone();
+                            // inherits only the bindings on the current traversal path.
                             let mut branch_keys = visited_keys.clone();
                             let export = self.special_export_from_binding_idx(
                                 branch.value_key,
-                                &mut branch_names,
                                 &mut branch_keys,
                                 resolved,
                             )?;

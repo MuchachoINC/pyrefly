@@ -5571,35 +5571,44 @@ impl Scopes {
         false
     }
 
-    /// Look up either `name` or `base_name.name` in the current scope, assuming we are
-    /// in the module with name `module_name`. If it is a `SpecialExport`, return it (otherwise None)
-    pub(crate) fn as_special_export(
+    pub(crate) fn special_export_attribute(
         &self,
+        base_name: &Name,
         name: &Name,
-        base_name: Option<&Name>,
-        current_module: ModuleName,
         lookup: &dyn LookupExport,
     ) -> Option<SpecialExport> {
-        if let Some(base_name) = base_name {
-            // Check to see whether there's an imported module `base_name` such that `base_name.name`
-            // is a special export.
-            let info = self.get_flow_info(base_name)?;
-            match &info.value()?.style {
-                FlowStyle::MergeableImport(m) => {
-                    // For dotted imports like `import collections.abc`, the base module `collections`
-                    // is also implicitly imported, so we should check that too.
-                    let base_module = ModuleName::from_name(base_name);
-                    lookup
-                        .is_special_export(*m, name)
-                        .or_else(|| lookup.is_special_export(base_module, name))
-                }
-                FlowStyle::ImportAs(m) => lookup.is_special_export(*m, name),
-                FlowStyle::Import(m, upstream_name) => {
-                    lookup.is_special_export(m.append(upstream_name), name)
-                }
-                _ => None,
+        // Check to see whether there's an imported module `base_name` such that `base_name.name`
+        // is a special export.
+        let info = self.get_flow_info(base_name)?;
+        match &info.value()?.style {
+            FlowStyle::MergeableImport(m) => {
+                // For dotted imports like `import collections.abc`, the base module `collections`
+                // is also implicitly imported, so we should check that too.
+                lookup.is_special_export(*m, name).or_else(|| {
+                    if m.as_str() == base_name.as_str() {
+                        return None;
+                    }
+                    lookup.is_special_export(ModuleName::from_name(base_name), name)
+                })
             }
-        } else if let Some(flow_info) = self.get_flow_info(name) {
+            FlowStyle::ImportAs(m) => lookup.is_special_export(*m, name),
+            FlowStyle::Import(m, upstream_name) => {
+                lookup.is_special_export(m.append(upstream_name), name)
+            }
+            _ => None,
+        }
+    }
+
+    /// If this isn't itself an import or a special export, the same flow entry
+    /// tells us which binding to inspect for an alias.
+    pub(crate) fn special_export_name(
+        &self,
+        name: &Name,
+        current_module: ModuleName,
+        lookup: &dyn LookupExport,
+        alias: impl FnOnce(Idx<Key>) -> Option<SpecialExport>,
+    ) -> Option<SpecialExport> {
+        if let Some(flow_info) = self.get_flow_info(name) {
             // `name` is in local flow. A narrow-only entry (no value binding) is not a special
             // export: it was never bound here, so we must not let it fall through to the implicit
             // builtin lookup below (which would treat e.g. a narrowed `len` as the builtin `len`).
@@ -5609,7 +5618,23 @@ impl Scopes {
                     lookup.is_special_export(*m, name)
                 }
                 FlowStyle::Import(m, upstream_name) => lookup.is_special_export(*m, upstream_name),
-                _ => SpecialExport::new(name).filter(|special| special.defined_in(current_module)),
+                style => SpecialExport::new(name)
+                    .filter(|special| special.defined_in(current_module))
+                    .or_else(|| {
+                        // A loop head has no binding until its loop ends. Class-shaped
+                        // reassignments also retain their identity rather than aliasing the RHS.
+                        match (style, value.idx) {
+                            (
+                                FlowStyle::Other
+                                | FlowStyle::ClassField { .. }
+                                | FlowStyle::PossiblyUninitialized
+                                | FlowStyle::MaybeInitialized(_)
+                                | FlowStyle::Uninitialized,
+                                FlowIdx::Key(idx),
+                            ) => alias(idx),
+                            _ => None,
+                        }
+                    }),
             }
         } else {
             // `name` is absent from lexical scope, so it may resolve to an implicit builtin.
