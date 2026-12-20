@@ -122,6 +122,7 @@ use crate::alt::class::class_field::ClassField;
 use crate::alt::traits::Solve;
 use crate::binding::binding::AnyExportedKey;
 use crate::binding::binding::Exported;
+use crate::binding::binding::Key;
 use crate::binding::binding::KeyAbstractClassCheck;
 use crate::binding::binding::KeyClassBaseType;
 use crate::binding::binding::KeyClassDeprecation;
@@ -4988,6 +4989,40 @@ impl State {
                 evict_answers_after_scip_hook: false,
                 import_cycles,
             },
+        }
+    }
+
+    /// Prepare a single in-memory module for a binding microbenchmark. Keep the
+    /// transaction alive until after the sample, without draining the solve queue.
+    #[doc(hidden)]
+    pub fn prepare_binding_benchmark(
+        &self,
+        handle: &Handle,
+        code: Arc<FileContents>,
+        require: Require,
+    ) -> impl Fn() -> usize + '_ {
+        let mut t = if require.keep_index() {
+            self.transaction()
+        } else {
+            self.new_one_shot_transaction(Require::Exports)
+        };
+        t.set_memory(vec![(handle.path().as_path().to_owned(), Some(code))]);
+        t.compute_stdlib(slice::from_ref(handle));
+        t.data.now.next();
+        let (module, fresh) = t.get_module_ex(handle, require);
+        assert!(fresh, "expected a fresh benchmark module");
+        t.demand(module, Step::Exports);
+        let module = module.dupe();
+        move || {
+            assert!(module.state.get_answers(t.read_token()).is_none());
+            t.demand(&module, Step::Answers);
+            module
+                .state
+                .get_answers(t.read_token())
+                .expect("module was bound")
+                .bindings()
+                .keys::<Key>()
+                .len()
         }
     }
 

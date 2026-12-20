@@ -1,3 +1,21 @@
+## Binding microbenchmarks
+
+The `binding` group in `micro` runs in CodSpeed simulation. To run it locally:
+
+```sh
+cargo bench -p pyrefly --bench micro -- 'binding/'
+```
+
+Each module starts a fresh transaction with parsing and export collection
+already complete. The measured step builds bindings and initial answer storage,
+including any imports it demands, without solving the module. Transaction
+teardown is outside the measurement. `key_table` measures insertion alone.
+
+Compare `literals_check` and `literals_index` with `literals_open` to see the
+cost of retaining an open file’s syntax tree. `open_scopes` exercises the IDE
+scope trace. The other cases isolate definitions, reads, imports, captures,
+local usage, joins, class lookups, decorators, narrowing and stores.
+
 # PyTorch benchmarks
 
 Real-world benchmarks over a large, pinned PyTorch checkout (15k+ Python files)

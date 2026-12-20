@@ -30,6 +30,7 @@
 //! Run with cargo: `cargo bench -p pyrefly --bench micro`
 //! Run with buck: `buck run @fbcode//mode/opt fbcode//pyrefly/pyrefly:micro_bench -- --bench`
 
+use std::cell::LazyCell;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::hint::black_box;
@@ -39,9 +40,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
+use criterion::BatchSize;
 use criterion::Bencher;
 use criterion::Criterion;
-use criterion::Throughput;
 use criterion::criterion_group;
 use criterion::criterion_main;
 use dupe::Dupe;
@@ -54,6 +55,8 @@ use pyrefly_config::config::ConfigFile;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_config::finder::ConfigFinder;
+use pyrefly_graph::index::Index;
+use pyrefly_graph::index_map::IndexMap;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::sys_info::PythonPlatform;
@@ -2467,7 +2470,7 @@ fn use_def_shapes() -> Vec<(String, String)> {
 /// Finding the definition that go-to-definition takes for every name read of a module, as
 /// references and the reports do, with one walk for all of the module's reads or a new walk for
 /// each, on chains that each read may walk back through, at three sizes. The module is bound once,
-/// before the measurement, without solving it, and the throughput is in reads.
+/// before the measurement, without solving it.
 fn definition_lookup(c: &mut Criterion) {
     let mut group = c.benchmark_group("definition_lookup");
     group.sample_size(10);
@@ -2500,15 +2503,18 @@ fn definition_lookup(c: &mut Criterion) {
             ),
         ];
         for (name, body) in shapes {
-            let walk = UseDefBench::new(&use_def_module(&body));
-            group.throughput(Throughput::Elements(walk.reads() as u64));
+            // Both lookup strategies share one module. Binding it at registration
+            // would also bind it in every unrelated benchmark process.
+            let walk = LazyCell::new(|| UseDefBench::new(&use_def_module(&body)));
             group.bench_function(format!("{name}_{n}_one_walk"), |b| {
+                let walk = LazyCell::force(&walk);
                 b.iter(|| black_box(walk.find_every_definition(true)))
             });
             // A walk for each read takes time quadratic in the length of a chain, seconds for
             // each iteration at 10,000 reads.
             if n < 10000 {
                 group.bench_function(format!("{name}_{n}_a_walk_each"), |b| {
+                    let walk = LazyCell::force(&walk);
                     b.iter(|| black_box(walk.find_every_definition(false)))
                 });
             }
@@ -2519,19 +2525,138 @@ fn definition_lookup(c: &mut Criterion) {
 
 /// Walking every name read of a module to the definitions that reach it, over generated modules
 /// that each stress one shape of the bindings. The module is bound once, before the measurement,
-/// without solving it, and the throughput is in reads.
+/// without solving it.
 fn use_def_walk(c: &mut Criterion) {
     let mut group = c.benchmark_group("use_def_walk");
     for (name, source) in use_def_shapes() {
-        let walk = UseDefBench::new(&source);
-        group.throughput(Throughput::Elements(walk.reads() as u64));
-        group.bench_function(name, |b| b.iter(|| black_box(walk.walk_every_read())));
+        group.bench_function(name, |b| {
+            let walk = UseDefBench::new(&source);
+            b.iter(|| black_box(walk.walk_every_read()))
+        });
     }
     group.finish();
 }
 
+/// Time only binding. Criterion prepares a fresh transaction through exports
+/// before each sample and drops it afterwards. Build snippets inside the
+/// selected benchmark: CodSpeed may run each case in a separate process.
+fn binding(c: &mut Criterion) {
+    let mut group = c.benchmark_group("binding");
+    // Isolate insertion from the cost of visiting a definition. A pair of
+    // offsets stands in for the source range of an identifier.
+    group.bench_function("key_table", |b| {
+        b.iter_batched_ref(
+            || (Index::new(), IndexMap::new()),
+            |(keys, values)| {
+                for start in 0..4096u32 {
+                    let idx = keys.insert((start, start + 1));
+                    values.insert(idx, start);
+                }
+                black_box((keys, values));
+            },
+            BatchSize::PerIteration,
+        );
+    });
+
+    let mut bench = |name: &str, require: Require, generate: fn() -> String| {
+        group.bench_function(name, |b| {
+            let handle = Handle::new(
+                ModuleName::from_str("bench"),
+                ModulePath::memory(PathBuf::from(BENCH_FILE)),
+                SysInfo::new(PythonVersion::default(), PythonPlatform::default()),
+            );
+            let code = Arc::new(FileContents::from_source(generate()));
+            b.iter_batched_ref(
+                || SHARED_STATE.prepare_binding_benchmark(&handle, code.dupe(), require),
+                |bind| black_box(bind()),
+                BatchSize::PerIteration,
+            );
+        });
+    };
+
+    // Many syntax nodes per binding. Open files must keep their original tree.
+    fn literals() -> String {
+        format!(
+            "items = [{}]\n",
+            joined(1024, ", ", |i| format!("({i}, 'value', [{i}])"))
+        )
+    }
+    bench("literals_check", Require::Errors, literals);
+    bench("literals_index", Require::Indexing, literals);
+    bench("literals_open", Require::Everything, literals);
+
+    bench("definitions", Require::Errors, || {
+        joined(768, "\n", |i| format!("item_{i}: int = {i}"))
+    });
+    bench("name_reads", Require::Errors, || {
+        let reads = "    use(local, local, value, value)\n".repeat(512);
+        format!("value = 1\ndef f(local: int, use):\n{reads}")
+    });
+    bench("imported_calls", Require::Errors, || {
+        let calls = "    use(convert(int, x), typing.cast(str, x))\n".repeat(192);
+        format!(
+            "import typing\nfrom typing import cast as convert\ndef f(x: object, use):\n{calls}"
+        )
+    });
+    bench("nested_captures", Require::Errors, || {
+        joined(96, "\n", |i| {
+            format!(
+                "def f{i}(x: int, y: int, unused: int):\n    z = x + y\n    def inner(a: int):\n        return a + x + z + z\n    return inner"
+            )
+        })
+    });
+    bench("local_uses", Require::Errors, || {
+        let params = joined(48, ", ", |i| format!("p{i}: int"));
+        let body = joined(192, "\n", |i| {
+            format!(
+                "    x{i} = p{}\n    x{i} = x{i} + p{}",
+                i % 48,
+                (i + 1) % 48
+            )
+        });
+        format!("def f({params}):\n{body}\n")
+    });
+    bench("class_fallback", Require::Errors, || {
+        let fields = joined(128, "\n", |i| {
+            format!("    if flag:\n        x{i} = 1\n    y{i} = x{i}")
+        });
+        let globals = joined(128, "\n", |i| format!("x{i} = None"));
+        format!("{globals}\nflag: bool = False\nclass C:\n{fields}\n")
+    });
+    bench("flow_joins", Require::Errors, || {
+        let arms = "    if flag:\n        x = y\n    else:\n        y = x\n".repeat(128);
+        format!("def f(flag: bool, x: int, y: int):\n{arms}    return x + y\n")
+    });
+    bench("decorated_methods", Require::Errors, || {
+        joined(64, "\n", |i| {
+            format!(
+                "class C{i}:\n    field: int = {i}\n    @staticmethod\n    def f(x: int) -> int:\n        if x:\n            return x\n        return 0"
+            )
+        })
+    });
+    bench("open_scopes", Require::Everything, || {
+        joined(192, "\n", |i| {
+            format!("def f{i}(x: int):\n    y = x\n    return y")
+        })
+    });
+    bench("reassignments", Require::Errors, || {
+        let writes = "    x = x + 1\n".repeat(512);
+        format!("def f(x: int):\n{writes}    return x\n")
+    });
+    bench("narrowing_calls", Require::Errors, || {
+        let guards = "    if isinstance(x, (int, str)):\n        use(x)\n".repeat(128);
+        format!("def f(x: object, use):\n{guards}")
+    });
+    bench("assignment_targets", Require::Errors, || {
+        let stores = "    obj.a, items[i] = pair\n    obj.b = items[i] = pair\n    items[i] += 1\n"
+            .repeat(96);
+        format!("def f(obj, items, i: int, pair):\n{stores}")
+    });
+}
+
 criterion_group!(
     benches,
+    binding,
     attribute_initialization,
     smoke,
     guarded_initialization,
