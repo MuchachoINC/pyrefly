@@ -26,8 +26,12 @@ impl<K, V> Default for IndexMap<K, V> {
 
 impl<K, V> IndexMap<K, V> {
     pub fn new() -> Self {
+        Self::with_capacity(0)
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            items: Vec::new(),
+            items: Vec::with_capacity(capacity),
             phantom: PhantomData,
         }
     }
@@ -58,15 +62,19 @@ impl<K, V> IndexMap<K, V> {
         self.get(key).unwrap()
     }
 
+    #[inline]
     pub fn insert(&mut self, key: Idx<K>, value: V) -> Option<V> {
-        match self.items.get_mut(key.idx()) {
-            Some(v) => v.replace(value),
-            None => {
-                self.items.resize_with(key.idx() + 1, || None);
-                self.items[key.idx()] = Some(value);
-                None
-            }
+        let i = key.idx();
+        if i < self.items.len() {
+            return self.items[i].replace(value);
         }
+        // Most keys are filled in order. Only initialize holes for forward references.
+        if i > self.items.len() {
+            self.items.reserve(i + 1 - self.items.len());
+            self.items.resize_with(i, || None);
+        }
+        self.items.push(Some(value));
+        None
     }
 
     pub fn insert_if_missing(&mut self, key: Idx<K>, f: impl Fn() -> V) -> &mut V {
@@ -92,5 +100,27 @@ impl<K, V> IndexMap<K, V> {
             .iter()
             .enumerate()
             .filter_map(|(i, v)| v.as_ref().map(|v| (Idx::new(i), v)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_and_fill_forward_references() {
+        let mut map = IndexMap::<(), _>::with_capacity(2);
+        assert_eq!(map.insert(Idx::new(0), 1), None);
+        assert_eq!(map.insert(Idx::new(8), 2), None);
+        assert_eq!(map.len(), 9);
+        assert_eq!(map.get(Idx::new(4)), None);
+        assert_eq!(map.insert(Idx::new(4), 3), None);
+        assert_eq!(map.insert(Idx::new(8), 4), Some(2));
+        assert_eq!(map.insert(Idx::new(9), 5), None);
+        assert!(
+            map.iter()
+                .map(|(i, v)| (i.idx(), *v))
+                .eq([(0, 1), (4, 3), (8, 4), (9, 5)])
+        );
     }
 }

@@ -11,6 +11,7 @@ license = "MIT"
 
 [dependencies]
 dupe = "0.9.1"
+hashbrown = "0.17.2"
 pyrefly_util = { path = "../pyrefly_util" }
 starlark_map = "0.14.2"
 

@@ -2457,6 +2457,7 @@ name = "pyrefly_graph"
 version = "1.6.0-dev.5"
 dependencies = [
  "dupe",
+ "hashbrown 0.17.2",
  "pyrefly_util",
  "starlark_map",
 ]
