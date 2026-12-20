@@ -27,7 +27,7 @@ itertools = "0.16.0"
 lock_free_hashtable = "0.2.0"
 lsp_types = { package = "gen-lsp-types", version = "0.11.0", features = ["url"] }
 memory-stats = "1.2.0"
-notify = "9.0.0"
+notify = "9.0.1"
 parse-display = "0.11.0"
 path-absolutize = "4.0.1"
 pathdiff = "0.2"
