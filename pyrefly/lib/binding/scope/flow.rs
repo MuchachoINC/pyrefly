@@ -29,6 +29,7 @@ use crate::binding::bindings::InitializationStatus;
 use crate::binding::narrow::ExcludedNonePairs;
 use crate::binding::scope::FlowInfo;
 use crate::binding::scope::GuardedInitialization;
+use crate::binding::scope::MergePath;
 
 /// A name's index in its scope's flow state, assigned when the scope first writes the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -484,24 +485,25 @@ impl ScopeFlow {
     /// The current entries of the names written since `mark`, which must be the innermost open
     /// mark, after which the writes are undone.
     pub(super) fn take_since(&mut self, mark: Mark) -> Vec<(NameId, Option<FlowInfo>)> {
-        let ids: Vec<NameId> = self.written_since(mark).collect();
-        let entries = ids
-            .into_iter()
-            .map(|id| {
-                let stamp = self.slots[id.index()].stamp;
-                (id, self.put(id, Slot { info: None, stamp }).info)
+        // Taking the entry leaves its stamp intact, so only the last write
+        // of each name matches, just as in `written_since_log`.
+        let entries = self.log[mark.log..]
+            .iter()
+            .filter_map(|undo| {
+                let slot = &mut self.slots[undo.id.index()];
+                (slot.stamp == undo.time).then(|| (undo.id, slot.info.take()))
             })
             .collect();
         self.roll_back(mark);
         entries
     }
 
-    /// The names a merge of `deltas` visits, in id order, and each delta's entry for each of them
+    /// The names a merge of `paths` visits, in id order, and each path's entry for each of them
     /// (`None` when the delta lacks the name), row by row: the names the deltas write, `extra`,
-    /// and every name with an entry when `all`.
+    /// and every name with an entry when `all`. Takes the entries from each path.
     pub(super) fn merge_table(
         &mut self,
-        deltas: Vec<Vec<(NameId, Option<FlowInfo>)>>,
+        paths: &mut [MergePath],
         extra: &[NameId],
         all: bool,
     ) -> (Vec<NameId>, Vec<Option<Option<FlowInfo>>>) {
@@ -513,8 +515,8 @@ impl ScopeFlow {
                 ids.push(id);
             }
         };
-        for delta in &deltas {
-            for (id, _) in delta {
+        for path in &*paths {
+            for (id, _) in &path.delta.entries {
                 visit(&mut self.scratch, *id);
             }
         }
@@ -532,10 +534,10 @@ impl ScopeFlow {
         for (row, id) in ids.iter().enumerate() {
             self.scratch[id.index()] = row as u32;
         }
-        let width = deltas.len();
+        let width = paths.len();
         let mut table = vec![None; ids.len() * width];
-        for (column, delta) in deltas.into_iter().enumerate() {
-            for (id, info) in delta {
+        for (column, path) in paths.iter_mut().enumerate() {
+            for (id, info) in mem::take(&mut path.delta.entries) {
                 table[self.scratch[id.index()] as usize * width + column] = Some(info);
             }
         }

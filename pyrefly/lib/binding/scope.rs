@@ -3021,8 +3021,11 @@ impl Scope {
         self.seen(id, info, stamp)
     }
 
-    fn flow_value(&self, name: Hashed<&Name>) -> Option<FlowValue> {
-        self.flow_info(name)?.value.clone()
+    fn flow_value(&self, name: Hashed<&Name>) -> Option<Cow<'_, FlowValue>> {
+        match self.flow_info(name)? {
+            Cow::Borrowed(info) => info.value.as_ref().map(Cow::Borrowed),
+            Cow::Owned(info) => info.value.map(Cow::Owned),
+        }
     }
 
     /// Write a name's entry, computed from its current one.
@@ -5309,11 +5312,9 @@ impl Scopes {
         }
         let guard_id = scope.flow.id(Hashed::new(guard))?;
         let (info, stamp) = scope.flow.get_at(fork.mark, guard_id)?;
-        let base_value = scope
-            .seen_at(fork.mark, guard_id, info, stamp)
-            .value
-            .clone()?;
-        if Some(base_value.idx) != scope.flow_value(Hashed::new(guard)).map(|value| value.idx) {
+        let base = scope.seen_at(fork.mark, guard_id, info, stamp);
+        let base_value = base.value()?;
+        if scope.flow_info_of(guard_id)?.value()?.idx != base_value.idx {
             return None;
         }
 
@@ -7251,6 +7252,32 @@ struct MergeBranchEntry {
     path: u32,
 }
 
+/// Whether the paths agree on a value before narrowing. Once two values differ,
+/// the join is a reassignment regardless of the remaining paths.
+enum MergedValues {
+    Empty,
+    One(FlowIdx),
+    Many,
+}
+
+impl MergedValues {
+    fn insert(&mut self, idx: FlowIdx) {
+        match self {
+            Self::Empty => *self = Self::One(idx),
+            Self::One(first) if *first != idx => *self = Self::Many,
+            _ => {}
+        }
+    }
+}
+
+/// A distinct value and style at a merge. Only deferred initialization needs
+/// the keys of the paths carrying the value, and only if every such path has one.
+struct StyledValue {
+    idx: FlowIdx,
+    style: FlowStyle,
+    keys: Option<Vec<Idx<Key>>>,
+}
+
 struct MergeItem {
     base: Option<FlowInfo>,
     /// Dense representation: always has exactly n_branches entries, one per branch.
@@ -8452,17 +8479,13 @@ impl<'a> BindingsBuilder<'a> {
         // We keep track separately of `value_idxs` and `branch_idxs` so that
         // we know whether to treat the Phi binding as a value or a narrow - it's
         // a narrow only when all the value idxs are the same.
-        let mut value_idxs = SmallSet::with_capacity(merge_branches.len());
+        let mut value_idxs = MergedValues::Empty;
         let mut branch_idxs = SmallSet::with_capacity(merge_branches.len());
-        let mut branch_facet_writes = Vec::with_capacity(merge_branches.len());
+        let mut branch_facet_writes = Vec::new();
         let mut branch_infos = Vec::with_capacity(merge_branches.len());
         // The chains of the branches that the merge joins.
         let mut chain = NarrowChain::default();
-        let mut styles = Vec::with_capacity(merge_branches.len());
-        // For each distinct value and style, the value, the position of its style, and the
-        // termination keys of the branches that carry it, or `None` once one of them has no key.
-        let mut styled_values: Vec<(FlowIdx, usize, Option<Vec<Idx<Key>>>)> =
-            Vec::with_capacity(merge_branches.len());
+        let mut styled_values: Vec<StyledValue> = Vec::with_capacity(merge_branches.len());
         // Past `KEYED_PAST` of `styled_values`, the first with each value, so that finding one
         // takes constant time however many branches the merge has.
         let mut styled_by_value: SmallMap<FlowIdx, usize> = SmallMap::new();
@@ -8577,7 +8600,9 @@ impl<'a> BindingsBuilder<'a> {
                 continue;
             }
             let branch_idx = flow_info.idx();
-            branch_facet_writes.push(flow_info.facet_writes);
+            if flow_info.facet_writes.is_some() && flow_info.facet_writes != base_facet_writes {
+                branch_facet_writes.push(flow_info.facet_writes);
+            }
             // A back edge whose value is a plain merge with the loop-head phi among its operands
             // carries the merge without the phi instead, so the phi and the merge make no cycle.
             let without_head = if merge_style.is_loop()
@@ -8681,43 +8706,45 @@ impl<'a> BindingsBuilder<'a> {
             if let Some((idx, style)) = carried
                 && !unset_unless_terminated
             {
-                let find = |styled_values: &[(FlowIdx, usize, _)]| {
+                let find = || {
                     styled_values
                         .iter()
-                        .position(|(seen, position, _)| *seen == idx && styles[*position] == style)
+                        .position(|seen| seen.idx == idx && seen.style == style)
                 };
                 let found = if styled_by_value.is_empty() {
-                    find(&styled_values)
+                    find()
                 } else {
                     match styled_by_value.get(&idx) {
-                        Some(&first) if styles[styled_values[first].1] == style => Some(first),
+                        Some(&first) if styled_values[first].style == style => Some(first),
                         // A value with another style is rare.
-                        Some(_) => find(&styled_values),
+                        Some(_) => find(),
                         None => None,
                     }
                 };
-                if let Some((_, _, keys)) = found.map(|i| &mut styled_values[i]) {
-                    *keys = keys
-                        .take()
-                        .zip(merge_branch.termination_key)
-                        .map(|(mut keys, key)| {
+                if let Some(i) = found {
+                    let keys = &mut styled_values[i].keys;
+                    if let Some(key) = merge_branch.termination_key {
+                        if let Some(keys) = keys {
                             keys.push(key);
-                            keys
-                        });
+                        }
+                    } else {
+                        *keys = None;
+                    }
                 } else {
-                    styled_values.push((
-                        idx,
-                        styles.len(),
-                        merge_branch.termination_key.map(|key| vec![key]),
-                    ));
-                    styles.push(style);
+                    let keys = match style {
+                        FlowStyle::MaybeInitialized(_) => {
+                            merge_branch.termination_key.map(|key| vec![key])
+                        }
+                        _ => None,
+                    };
+                    styled_values.push(StyledValue { idx, style, keys });
                     if !styled_by_value.is_empty() {
                         styled_by_value
                             .entry(idx)
                             .or_insert(styled_values.len() - 1);
                     } else if styled_values.len() > KEYED_PAST {
-                        for (i, (seen, _, _)) in styled_values.iter().enumerate() {
-                            styled_by_value.entry(*seen).or_insert(i);
+                        for (i, seen) in styled_values.iter().enumerate() {
+                            styled_by_value.entry(seen.idx).or_insert(i);
                         }
                     }
                 }
@@ -8733,9 +8760,9 @@ impl<'a> BindingsBuilder<'a> {
         // carry its value, so it continues only if one of their termination keys is not `Never`.
         // Those branches share one node for the merge. When every branch carries the value,
         // reaching the merge is enough, so the paths need no new node.
-        for (_, position, keys) in styled_values {
-            if let FlowStyle::MaybeInitialized(nodes) = &mut styles[position]
-                && let Some(keys) = keys
+        for value in &mut styled_values {
+            if let FlowStyle::MaybeInitialized(nodes) = &mut value.style
+                && let Some(keys) = value.keys.take()
                 && keys.len() < n_merge_branches
             {
                 *nodes = vec![self.scopes.unset_nodes.push_merge(keys, mem::take(nodes))];
@@ -8774,19 +8801,19 @@ impl<'a> BindingsBuilder<'a> {
         };
 
         // Helper to compute the final FlowStyle based on definition status.
-        let compute_final_style = |styles: Vec<FlowStyle>| -> FlowStyle {
+        let compute_final_style = || -> FlowStyle {
+            let styles = styled_values.into_iter().map(|value| value.style);
             match &definition_status {
                 // Every branch that leaves the name unset has a key, so the keys decide those
                 // branches. A branch that may hold the name without a key keeps its doubt.
                 DefinitionStatus::DeferredCheck(_) => FlowStyle::merged(
                     true,
                     styles
-                        .into_iter()
                         .filter(|style| !style.leaves_unset())
                         .chain(unset_here.map(|node| FlowStyle::MaybeInitialized(vec![node]))),
                 ),
-                DefinitionStatus::Defined => FlowStyle::merged(true, styles.into_iter()),
-                DefinitionStatus::NotDefined => FlowStyle::merged(false, styles.into_iter()),
+                DefinitionStatus::Defined => FlowStyle::merged(true, styles),
+                DefinitionStatus::NotDefined => FlowStyle::merged(false, styles),
             }
         };
 
@@ -8794,7 +8821,7 @@ impl<'a> BindingsBuilder<'a> {
         // items that the branches made since the base: the writes in front of the base's, or, on
         // a branch whose value is newer than the base, which is then the join's base, all of the
         // branch's writes.
-        let facet_writes: SmallSet<Idx<Key>> = if value_idxs.len() <= 1 {
+        let facet_writes: SmallSet<Idx<Key>> = if !matches!(value_idxs, MergedValues::Many) {
             branch_facet_writes
                 .into_iter()
                 .flat_map(|newest| self.scopes.facet_writes.since(newest, base_facet_writes))
@@ -8804,8 +8831,11 @@ impl<'a> BindingsBuilder<'a> {
         };
         // With at most one stored value the branches only narrow it. With none, the
         // name can still refer to a value in an enclosing scope.
-        let reassigned = value_idxs.len() > 1;
-        let value = value_idxs.first().copied();
+        let (reassigned, value) = match value_idxs {
+            MergedValues::Empty => (false, None),
+            MergedValues::One(value) => (false, Some(value)),
+            MergedValues::Many => (true, None),
+        };
         // At a loop exit the fall-through can still carry the enclosing value from the
         // loop head. An unrefined assignment on a break already covers every value of
         // the sole class slot. A later read supplies the fallback separately.
@@ -8835,6 +8865,7 @@ impl<'a> BindingsBuilder<'a> {
         // read can include a value that was never assigned to the class attribute.
         let slot = if reassigned && separate_slot {
             let key = self.idx_for_promise(Key::ClassSlot(Box::new((name.clone(), phi_key.range))));
+            let value_idxs: SmallSet<_> = class_slots.iter().map(|(idx, _)| *idx).collect();
             let entering = base_value.filter(|idx| loop_phi.is_some() && value_idxs.contains(idx));
             Some(self.merge_idxs(
                 name,
@@ -8878,7 +8909,7 @@ impl<'a> BindingsBuilder<'a> {
             class_read,
             value: value.map(|idx| FlowValue {
                 idx,
-                style: compute_final_style(styles),
+                style: compute_final_style(),
             }),
             narrow: (!reassigned || slot.is_some()).then_some(FlowNarrow { idx: merged }),
             chain: merged_chain(merged, reassigned),
@@ -8984,38 +9015,36 @@ impl<'a> BindingsBuilder<'a> {
         // known to terminate), but if nothing is live we still need to fill in
         // the Phi keys and potentially analyze downstream code, so in that case
         // we'll use the terminated branches.
-        let (terminated_branches, live_branches): (Vec<_>, Vec<_>) = branches
-            .into_iter()
-            .partition(|path| path.delta.facts.has_terminated);
-        let has_terminated = live_branches.is_empty() && !merge_style.is_loop();
+        let mut flows = branches;
+        let all_terminated = flows.iter().all(|path| path.delta.facts.has_terminated);
+        let has_terminated = all_terminated && !merge_style.is_loop();
+        if !all_terminated {
+            flows.retain(|path| !path.delta.facts.has_terminated);
+        }
         // An enclosing `with` can only resume the merged flow if at least one of the
         // paths that terminated it raised.
-        let any_terminated_by_raise = terminated_branches
-            .iter()
-            .any(|path| path.delta.facts.terminated_by_raise);
+        let terminated_by_raise = has_terminated
+            && flows
+                .iter()
+                .any(|path| path.delta.facts.terminated_by_raise);
         // A plain `Loop` may skip its body entirely, so the pre-loop flow stays a possible
         // path past it. `LoopDefinitelyRuns` means the body runs at least once, so it does
         // not. When no branch is live, the terminated ones decide: a branch that terminated
         // at a static test, such as a platform check, is not definitely unreachable.
         let all_are_unreachable = (!matches!(merge_style, MergeStyle::Loop)
             || base.is_definitely_unreachable)
-            && if live_branches.is_empty() {
-                &terminated_branches
-            } else {
-                &live_branches
-            }
-            .iter()
-            .all(|path| path.delta.facts.is_definitely_unreachable);
-        let flows = if has_terminated {
-            terminated_branches
-        } else {
-            live_branches
-        };
+            && flows
+                .iter()
+                .all(|path| path.delta.facts.is_definitely_unreachable);
+        if all_terminated && !has_terminated {
+            // Only the path entering the loop is live.
+            flows.clear();
+        }
         let mut guarded_initializations = Vec::new();
         if !merge_style.is_loop()
-            && let Some((first, rest)) = flows.split_first()
+            && let Some((first, rest)) = flows.split_first_mut()
         {
-            guarded_initializations = first.delta.facts.guarded_initializations.clone();
+            guarded_initializations = mem::take(&mut first.delta.facts.guarded_initializations);
             for flow in rest.iter().map(|path| &path.delta) {
                 // A fact is kept only if every path has it, so a path without facts leaves none.
                 if flow.facts.guarded_initializations.is_empty() {
@@ -9053,18 +9082,13 @@ impl<'a> BindingsBuilder<'a> {
                 0
             };
 
-        // Collect all termination keys from flows (for building dense MergeItems)
-        let all_termination_keys: Vec<Option<Idx<Key>>> = flows
-            .iter()
-            .map(|path| path.delta.facts.last_stmt_expr)
-            .collect();
+        let termination_keys = flows.iter().map(|path| path.delta.facts.last_stmt_expr);
         // The merge's label, through which every phi at the merge finds the termination keys of
         // its branches' paths. A loop's last path is the one entering it. A merge none of whose
         // paths has a termination key needs no label, since every path reaches it.
-        let label = all_termination_keys.iter().any(Option::is_some).then(|| {
-            let paths = all_termination_keys
-                .iter()
-                .copied()
+        let label = termination_keys.clone().any(|key| key.is_some()).then(|| {
+            let paths = termination_keys
+                .clone()
                 .chain(merge_style.is_loop().then_some(None))
                 .collect();
             self.new_label(paths)
@@ -9093,9 +9117,7 @@ impl<'a> BindingsBuilder<'a> {
         } else if has_terminated || merge_style.is_loop() {
             None
         } else {
-            all_termination_keys
-                .iter()
-                .copied()
+            termination_keys
                 .collect::<Option<SmallSet<Idx<Key>>>>()
                 .map(|keys| {
                     if keys.len() == 1 {
@@ -9169,29 +9191,7 @@ impl<'a> BindingsBuilder<'a> {
                 ),
         );
 
-        let unwritten: Vec<Unwritten> = flows.iter().map(|path| path.unwritten).collect();
-        let mut more = Vec::new();
-        let deltas = flows
-            .into_iter()
-            .enumerate()
-            .map(|(j, path)| {
-                if !path.more.is_empty() {
-                    more.push((j, path.more));
-                }
-                path.delta.entries
-            })
-            .collect();
-        self.merge_names(
-            deltas,
-            &more,
-            &unwritten,
-            &all_termination_keys,
-            range,
-            merge_style,
-            n_branches,
-            label,
-            closing,
-        );
+        self.merge_names(&mut flows, range, merge_style, n_branches, label, closing);
 
         // The resulting flow has terminated only if all branches had terminated.
         self.scopes.current_mut().flow.facts = PathFacts {
@@ -9199,32 +9199,28 @@ impl<'a> BindingsBuilder<'a> {
             instance_attribute_initialization,
             guarded_initializations,
             has_terminated,
-            terminated_by_raise: has_terminated && any_terminated_by_raise,
+            terminated_by_raise,
             is_definitely_unreachable: all_are_unreachable,
             last_stmt_expr,
             last_func_def,
         };
     }
 
-    /// Write the merged entries of the names the paths `deltas` may disagree on into the current
+    /// Write the merged entries of the names the paths may disagree on into the current
     /// flow, which is the flow at their mark: the names they wrote; for the merge at a loop's
     /// head, also the names whose phi has a key; and for the merge of a loop's `break`s, every
-    /// name. A path that did not write a name holds the entry `unwritten` gives it, and a path
-    /// in `more` gives the names there their other values too. The phis find their paths'
-    /// termination keys through the merge's `label`.
+    /// name. Each path supplies its unwritten entries and any additional values at raise points.
+    /// The phis find their paths' termination keys through the merge's `label`.
     fn merge_names(
         &mut self,
-        deltas: Vec<Vec<(NameId, Option<FlowInfo>)>>,
-        more: &[(usize, SmallMap<NameId, Vec<Option<FlowInfo>>>)],
-        unwritten: &[Unwritten],
-        termination_keys: &[Option<Idx<Key>>],
+        paths: &mut [MergePath],
         range: TextRange,
         merge_style: MergeStyle,
         n_branches: usize,
         label: Option<LabelId>,
         closing: Option<&Loop>,
     ) {
-        let n_flows = deltas.len();
+        let n_flows = paths.len();
         let loop_head = if merge_style.is_loop() {
             self.scopes.closing_loop_head.take()
         } else {
@@ -9236,8 +9232,8 @@ impl<'a> BindingsBuilder<'a> {
                 let flow = &self.scopes.current().flow;
                 self.scopes.loop_heads[head.0 as usize]
                     .phis()
-                    .keys()
-                    .filter_map(|name| flow.id(Hashed::new(name)))
+                    .iter_hashed()
+                    .filter_map(|(name, _)| flow.id(name))
                     .collect()
             }
             None => Vec::new(),
@@ -9249,7 +9245,7 @@ impl<'a> BindingsBuilder<'a> {
             .scopes
             .current_mut()
             .flow
-            .merge_table(deltas, &made, all_names);
+            .merge_table(paths, &made, all_names);
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
             let mut v = self.merge_base_entry(id);
@@ -9343,29 +9339,30 @@ impl<'a> BindingsBuilder<'a> {
             // The merges of a loop being closed see the flow entering it as the loop does.
             let entering = closing.and_then(|_| v.clone().map(Loop::entering));
             let base = entering.as_ref().or(v.as_ref());
-            let mut branches = Vec::with_capacity(n_flows);
-            for (j, entry) in entries.iter_mut().enumerate() {
+            let mut branches =
+                Vec::with_capacity(n_flows + usize::from(merge_style.is_loop() && base.is_some()));
+            for (j, (entry, path)) in entries.iter_mut().zip(paths.iter()).enumerate() {
                 let flow_info = match entry.take() {
                     Some(info) => info,
-                    None => self.unwritten_entry(id, v.as_ref(), unwritten[j], closing),
+                    None => self.unwritten_entry(id, v.as_ref(), path.unwritten, closing),
                 };
+                let termination_key = path.delta.facts.last_stmt_expr;
                 branches.push(MergeBranchEntry {
                     flow_info,
-                    termination_key: termination_keys[j],
+                    termination_key,
                     path: j as u32,
                 });
                 // A path that stands for several states gives the name its other values there.
-                let others = more
-                    .iter()
-                    .filter(|(path, _)| *path == j)
-                    .filter_map(|(_, values)| values.get(&id))
-                    .flatten();
-                for flow_info in others {
-                    branches.push(MergeBranchEntry {
-                        flow_info: flow_info.clone(),
-                        termination_key: termination_keys[j],
-                        path: j as u32,
-                    });
+                if !path.more.is_empty()
+                    && let Some(others) = path.more.get(&id)
+                {
+                    for flow_info in others {
+                        branches.push(MergeBranchEntry {
+                            flow_info: flow_info.clone(),
+                            termination_key,
+                            path: j as u32,
+                        });
+                    }
                 }
             }
             let n_branches = n_branches + branches.len() - n_flows;
@@ -9442,7 +9439,7 @@ impl<'a> BindingsBuilder<'a> {
                         }
                         branches.push(MergeBranchEntry {
                             flow_info,
-                            termination_key: termination_keys[j],
+                            termination_key: paths[j].delta.facts.last_stmt_expr,
                             path: j as u32,
                         });
                     }
@@ -9565,7 +9562,7 @@ impl<'a> BindingsBuilder<'a> {
         &self,
         closing: &Loop,
         back_edges: impl Iterator<Item = &'d Delta>,
-    ) -> Vec<(Vec<(NameId, Option<FlowInfo>)>, Option<Idx<Key>>)> {
+    ) -> Vec<MergePath> {
         let scope = self.scopes.current();
         back_edges
             .filter(|delta| !delta.facts.has_terminated)
@@ -9582,7 +9579,16 @@ impl<'a> BindingsBuilder<'a> {
                     })
                     .cloned()
                     .collect();
-                (changes, delta.facts.last_stmt_expr)
+                MergePath::new(
+                    Delta {
+                        entries: changes,
+                        facts: PathFacts {
+                            last_stmt_expr: delta.facts.last_stmt_expr,
+                            ..PathFacts::default()
+                        },
+                    },
+                    Unwritten::AtMark,
+                )
             })
             .collect()
     }
@@ -9596,18 +9602,17 @@ impl<'a> BindingsBuilder<'a> {
     fn merge_back_edges(
         &mut self,
         head: LoopHeadId,
-        back_edges: Vec<(Vec<(NameId, Option<FlowInfo>)>, Option<Idx<Key>>)>,
+        mut back_edges: Vec<MergePath>,
         range: TextRange,
     ) {
         let n_branches = back_edges.len();
         if n_branches == 0 {
             return;
         }
-        let (mut deltas, termination_keys): (Vec<_>, Vec<_>) = back_edges.into_iter().unzip();
         let scope = self.scopes.current();
         let phis = self.scopes.loop_heads[head.0 as usize].phis();
-        for entries in &mut deltas {
-            entries.retain_mut(|(id, info)| {
+        for path in &mut back_edges {
+            path.delta.entries.retain_mut(|(id, info)| {
                 let Some(info) = info else {
                     return true;
                 };
@@ -9630,15 +9635,15 @@ impl<'a> BindingsBuilder<'a> {
             });
         }
         // With one back edge, the merge needs no phi, so it needs no label either.
-        let label = (n_branches > 1 && termination_keys.iter().any(Option::is_some))
-            .then(|| self.new_label(termination_keys.iter().copied().collect()));
+        let termination_keys = back_edges
+            .iter()
+            .map(|path| path.delta.facts.last_stmt_expr);
+        let label = (n_branches > 1 && termination_keys.clone().any(|key| key.is_some()))
+            .then(|| self.new_label(termination_keys.collect()));
         // The merge's phis need a range of their own, and no other merge's range starts within
         // the loop's first keyword.
         self.merge_names(
-            deltas,
-            &[],
-            &vec![Unwritten::AtMark; n_branches],
-            &termination_keys,
+            &mut back_edges,
             TextRange::at(range.start(), TextSize::of("for")),
             MergeStyle::Exclusive,
             n_branches,
@@ -9672,29 +9677,34 @@ impl<'a> BindingsBuilder<'a> {
         let base = scope.flow.facts.clone();
         // Sequential facts do not establish invariants across loop backedges.
         scope.flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
-        let entering: Vec<(NameId, FlowInfo)> = names
-            .mentioned
-            .iter()
-            .filter_map(|name| {
-                let id = scope.flow.id(Hashed::new(name))?;
-                Some((id, scope.flow_info_of(id)?.into_owned()))
-            })
-            .collect();
+        let mut entering = Vec::new();
+        let mut unset_entering = Vec::new();
         // A local that the path entering the loop left unset may be set at the loop's head if the
         // loop's test or body binds it: the back edges may carry a value of it to the next
         // iteration, while the first iteration has it unset. A local that the loop does not bind
         // stays unset at the head, since no back edge carries a value of it (see
         // `LoopNames::bound`). Where a class body has set such a name on no path, a read in it
         // skips the class body (see `look_up_name_for_read`).
-        let is_local = |name: &Name| {
-            scope.stat.0.get(name).is_some_and(|info| {
+        let is_local = |name: Hashed<&Name>| {
+            scope.stat.get(name).is_some_and(|info| {
                 matches!(
                     info.style,
                     StaticStyle::Anywhere(_) | StaticStyle::SingleDef(_)
                 )
             })
         };
-        let may_set = |name: &Name| is_local(name) && names.bound.contains(name);
+        for name in names.mentioned.iter_hashed() {
+            let id = scope.flow.id(name);
+            if let Some(id) = id
+                && let Some(info) = scope.flow_info_of(id)
+            {
+                entering.push((id, info.into_owned()));
+            } else if is_local(name) {
+                let id = id.unwrap_or_else(|| scope.flow.intern(name));
+                unset_entering.push((id, names.bound.contains_hashed(name)));
+            }
+        }
+        let may_set = |name: &Name| is_local(Hashed::new(name)) && names.bound.contains(name);
         // A name deleted, or only declared, before the loop has an entry that leaves it unset.
         let deleted_entering: SmallSet<NameId> = entering
             .iter()
@@ -9726,22 +9736,6 @@ impl<'a> BindingsBuilder<'a> {
             })
             .map(|(id, _)| *id)
             .collect();
-        let unset: Vec<(Name, bool)> = names
-            .mentioned
-            .iter()
-            .filter(|name| {
-                scope
-                    .flow
-                    .id(Hashed::new(name))
-                    .is_none_or(|id| scope.flow_info_of(id).is_none())
-                    && is_local(name)
-            })
-            .map(|name| (name.clone(), may_set(name)))
-            .collect();
-        let unset_entering: Vec<(NameId, bool)> = unset
-            .iter()
-            .map(|(name, bound)| (scope.flow.intern(Hashed::new(name)), *bound))
-            .collect();
         let deleted: Vec<Name> = entering
             .iter()
             .filter(|(id, info)| {
@@ -9769,7 +9763,7 @@ impl<'a> BindingsBuilder<'a> {
             header_targets: loop_header_targets.clone(),
             deleted,
             exits: Vec::new(),
-            head_entries: Vec::new(),
+            head_entries: Vec::with_capacity(entering.len() + unset_entering.len()),
             test_exit: Vec::new(),
             test_exit_narrows: NarrowOps::new(),
             test_exit_pairs: ExcludedNonePairs::default(),
