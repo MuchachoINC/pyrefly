@@ -1393,7 +1393,7 @@ pub(crate) enum FlowStyle {
     /// - If `initial_value` is `Some(_)`, then I am defined by an assignment,
     ///   and the initial value may be needed later (if I turn out to be a dataclass
     ///   field, which requires inspecting the actual expression).
-    ClassField { initial_value: Option<Expr> },
+    ClassField { initial_value: Option<Box<Expr>> },
     /// Am I the result of an import (which needs merging).
     /// E.g. `import foo.bar` and `import foo.baz` need merging.
     /// The `ModuleName` will be the most recent entry.
@@ -3120,7 +3120,19 @@ impl Scope {
 #[derive(Clone, Debug)]
 struct ScopeTreeNode {
     scope: Scope,
-    children: Vec<ScopeTreeNode>,
+    /// The children of this scope are the suffix of `Scopes::pending` starting here.
+    first_child: usize,
+}
+
+/// The part of a finished scope that completion and definition queries read.
+/// Keep the static definitions, but only the final value indices from flow.
+#[derive(Clone, Debug)]
+pub(crate) struct ScopeTrace {
+    range: TextRange,
+    flow_barrier: FlowBarrier,
+    stat: Static,
+    values: Box<[Idx<Key>]>,
+    children: Box<[ScopeTrace]>,
 }
 
 /// Determines if a range contains a position, inclusive on both ends.
@@ -3128,7 +3140,26 @@ fn contains_inclusive(range: TextRange, position: TextSize) -> bool {
     range.start() <= position && position <= range.end()
 }
 
-impl ScopeTreeNode {
+impl ScopeTrace {
+    fn new(
+        range: TextRange,
+        flow_barrier: FlowBarrier,
+        stat: Static,
+        flow: &ScopeFlow,
+        children: Vec<Self>,
+    ) -> Self {
+        let entries = flow.final_entries();
+        let mut values = Vec::with_capacity(entries.size_hint().1.unwrap_or(0));
+        values.extend(entries.filter_map(|(_, info)| Some(info.value()?.idx.after_loops())));
+        Self {
+            range,
+            flow_barrier,
+            stat,
+            values: values.into_boxed_slice(),
+            children: children.into_boxed_slice(),
+        }
+    }
+
     /// Return any flow barrier we hit in a child scope
     fn visit_available_definitions(
         &self,
@@ -3136,7 +3167,7 @@ impl ScopeTreeNode {
         position: TextSize,
         visitor: &mut impl FnMut(Idx<Key>),
     ) -> FlowBarrier {
-        if !contains_inclusive(self.scope.range, position) {
+        if !contains_inclusive(self.range, position) {
             return FlowBarrier::AllowFlowChecked;
         }
         let mut flow_barrier = FlowBarrier::AllowFlowChecked;
@@ -3145,18 +3176,16 @@ impl ScopeTreeNode {
             flow_barrier = max(flow_barrier, hit_barrier);
         }
         if flow_barrier < FlowBarrier::BlockFlow {
-            for (_, info) in self.scope.flow.final_entries() {
-                if let Some(value) = info.value() {
-                    visitor(value.idx.after_loops());
-                }
+            for &value in &self.values {
+                visitor(value);
             }
         }
-        for (name, info) in &self.scope.stat.0 {
+        for (name, info) in &self.stat.0 {
             if let Some(key) = table.types.0.key_to_idx(&info.as_key(name)) {
                 visitor(key);
             }
         }
-        max(flow_barrier, self.scope.flow_barrier)
+        max(flow_barrier, self.flow_barrier)
     }
 
     fn collect_available_definitions(
@@ -3172,14 +3201,18 @@ impl ScopeTreeNode {
 
     /// The first definition range of `name` in the innermost scope that contains `position` and
     /// binds `name`. A scope's static table records the first definition of each name it binds.
-    fn first_definition_range(&self, name: &Name, position: TextSize) -> Option<TextRange> {
-        if !contains_inclusive(self.scope.range, position) {
+    pub(crate) fn first_definition_range(
+        &self,
+        name: &Name,
+        position: TextSize,
+    ) -> Option<TextRange> {
+        if !contains_inclusive(self.range, position) {
             return None;
         }
         self.children
             .iter()
             .find_map(|node| node.first_definition_range(name, position))
-            .or_else(|| self.scope.stat.0.get(name).map(|info| info.first_range))
+            .or_else(|| self.stat.0.get(name).map(|info| info.first_range))
     }
 }
 
@@ -3194,9 +3227,8 @@ pub(crate) struct SelfAttrAssignTarget<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct Scopes {
     scopes: Vec1<ScopeTreeNode>,
-    /// When `keep_scope_tree` flag is on, the stack will maintain a tree of all the scopes
-    /// throughout the program, even if the scope has already been popped. This is useful
-    /// for autocomplete purposes.
+    /// Finished traces waiting for their parent, in the order the scopes were visited.
+    pending: Vec<ScopeTrace>,
     keep_scope_tree: bool,
     /// True when the module is a stub (`.pyi`).
     is_interface: bool,
@@ -3231,8 +3263,9 @@ impl Scopes {
         Self {
             scopes: Vec1::new(ScopeTreeNode {
                 scope: module_scope,
-                children: Vec::new(),
+                first_child: 0,
             }),
+            pending: Vec::new(),
             keep_scope_tree,
             is_interface,
             unset_nodes: UnsetNodes::default(),
@@ -4324,18 +4357,14 @@ impl Scopes {
     }
 
     fn current_mut(&mut self) -> &mut Scope {
-        &mut self.current_mut_node().scope
+        &mut self.scopes.last_mut().scope
     }
 
-    fn current_mut_node(&mut self) -> &mut ScopeTreeNode {
-        self.scopes.last_mut()
-    }
-
-    /// There is only one scope remaining, return it.
-    pub(crate) fn finish(self) -> (ScopeTrace, UnsetNodes) {
+    /// Only the module scope remains. Its children are all the pending traces.
+    pub(crate) fn finish(self) -> (Scope, Vec<ScopeTrace>, UnsetNodes) {
         let (a, b) = self.scopes.split_off_last();
         assert_eq!(a.len(), 0);
-        (ScopeTrace(b), self.unset_nodes)
+        (b.scope, self.pending, self.unset_nodes)
     }
 
     pub(crate) fn has_import_name(&self, name: &Name) -> bool {
@@ -4455,23 +4484,36 @@ impl Scopes {
     pub(crate) fn push(&mut self, scope: Scope) {
         self.scopes.push(ScopeTreeNode {
             scope,
-            children: Vec::new(),
+            first_child: self.pending.len(),
         });
     }
 
-    pub(crate) fn pop(&mut self) -> Scope {
-        let ScopeTreeNode { scope, children } = self.scopes.pop().unwrap();
+    fn pop_node(&mut self) -> ScopeTreeNode {
+        let node = self.scopes.pop().unwrap();
         debug_assert!(
-            !scope.flow.has_open_marks(),
+            !node.scope.flow.has_open_marks(),
             "every mark taken in a scope is released before the scope ends"
         );
+        node
+    }
+
+    pub(crate) fn pop(&mut self) {
+        let ScopeTreeNode { scope, first_child } = self.pop_node();
         if self.keep_scope_tree {
-            self.current_mut_node().children.push(ScopeTreeNode {
-                scope: scope.clone(),
-                children,
-            });
+            // An annotation scope often just wraps a function or class. Leave its
+            // children in place when removing the wrapper cannot change visibility.
+            if scope.flow_barrier == FlowBarrier::AllowFlowChecked
+                && scope.stat.0.is_empty()
+                && scope.flow.final_entries().next().is_none()
+                && self.pending[first_child..]
+                    .iter()
+                    .all(|node| scope.range.contains_range(node.range))
+            {
+                return;
+            }
+            let children = self.pending.split_off(first_child);
+            self.pending.push(scope.into_trace(children));
         }
-        scope
     }
 
     pub(crate) fn push_function_scope(
@@ -4545,8 +4587,18 @@ impl Scopes {
         Vec<UnusedParameter>,
         Vec<UnusedVariable>,
     ) {
-        let scope = self.pop();
-        let unused_variables = Self::collect_unused_variables(scope.variables.clone());
+        let ScopeTreeNode { scope, first_child } = self.pop_node();
+        if self.keep_scope_tree {
+            let children = self.pending.split_off(first_child);
+            self.pending.push(ScopeTrace::new(
+                scope.range,
+                scope.flow_barrier,
+                scope.stat,
+                &scope.flow,
+                children,
+            ));
+        }
+        let unused_variables = Self::collect_unused_variables(scope.variables);
         match scope.kind {
             ScopeKind::Method(method_scope) => {
                 let instance_attributes = method_scope
@@ -5750,7 +5802,12 @@ impl Scopes {
     /// The range of the definition that a `global` or `nonlocal` capture of `name` in the current
     /// scope refers to. `None` if `name` is not captured, or the captured name has no definition.
     pub(crate) fn captured_definition_range(&self, name: &Name) -> Option<TextRange> {
-        match &self.current().stat.0.get(name)?.style {
+        let scope = self.current();
+        // `init_current_static` only resolves captures in scopes with declarations.
+        if scope.captured_writes.is_empty() {
+            return None;
+        }
+        match &scope.stat.0.get(name)?.style {
             StaticStyle::MutableCapture(MutableCapture {
                 original: Ok(original),
                 ..
@@ -6362,7 +6419,10 @@ impl Scopes {
         Vec<(Name, Idx<KeyAnnotation>, Idx<KeyAnnotation>)>,
     ) {
         let mut field_definitions = SmallMap::new();
-        let class_body = self.pop();
+        let ScopeTreeNode {
+            scope: mut class_body,
+            first_child,
+        } = self.pop_node();
         let mut class_scope = {
             if let ScopeKind::Class(class_scope) = class_body.kind {
                 class_scope
@@ -6370,7 +6430,6 @@ impl Scopes {
                 unreachable!("Expected class body scope, got {:?}", class_body.kind)
             }
         };
-        self.pop(); // Also pop the annotation scope that wrapped the class body.
 
         // Collect method-defined attributes up front so we can compute which class-body fields
         // are initialized in a recognized instance method (e.g. `__init__`) before building
@@ -6401,18 +6460,30 @@ impl Scopes {
                     // Mutable captures are not actually owned by the class scope, and do not become attributes.
                 } else if let Some(value) = class_body
                     .flow
-                    .final_entry(name)
-                    .and_then(|flow| flow.value())
+                    .final_entry_mut(name)
+                    .and_then(|flow| flow.value.as_mut())
                 {
-                    let definition = match &value.style {
+                    // The class suite is finished. Its scope trace only needs the index,
+                    // so move the initializer into the field instead of cloning its tree.
+                    let style = mem::replace(&mut value.style, FlowStyle::Other);
+                    let initialized_style = match &style {
+                        FlowStyle::PossiblyUninitialized => {
+                            InitializationStatus::PossiblyUninitialized
+                        }
+                        FlowStyle::MaybeInitialized(nodes) => {
+                            InitializationStatus::Deferred(nodes.clone())
+                        }
+                        _ => InitializationStatus::Initialized,
+                    };
+                    let definition = match style {
                         FlowStyle::FunctionDef {
                             has_return_annotation,
                             may_be_abstract,
                             ..
                         } => ClassFieldDefinition::MethodLike {
                             definition: value.idx.after_loops(),
-                            has_return_annotation: *has_return_annotation,
-                            may_be_abstract: *may_be_abstract,
+                            has_return_annotation,
+                            may_be_abstract,
                             annotation: static_info.annotation(),
                         },
                         // Only treat pristine class definitions as nested classes.
@@ -6435,7 +6506,7 @@ impl Scopes {
                             // Detect if this is an alias (value is a simple name referring to another field
                             // that was defined before this one in source order).
                             let mut alias_of = None;
-                            if let Expr::Name(name_expr) = &e {
+                            if let Expr::Name(name_expr) = &*e {
                                 let target_name = &name_expr.id;
                                 // Check if this name is another field in the class defined before this one.
                                 // We use source order (target ends before this field starts) to ensure
@@ -6447,7 +6518,7 @@ impl Scopes {
                                 }
                             }
                             ClassFieldDefinition::AssignedInBody {
-                                value: Box::new(ExprOrBinding::Expr(e.clone())),
+                                value: Box::new(ExprOrBinding::Expr(*e)),
                                 annotation: static_info.annotation(),
                                 alias_of,
                             }
@@ -6482,32 +6553,20 @@ impl Scopes {
                             annotation: static_info.annotation(),
                         },
                     };
-                    let initialized = match &value.style {
+                    let initialized = match definition {
                         // A bare annotation is initialized by the methods that assign it, which
                         // are merged below. If no recognized method assigns it,
                         // `uninitialized-instance-variable` reports it instead. Any assignment
                         // to the instance created in `__new__` counts as initializing it.
-                        _ if matches!(
-                            definition,
-                            ClassFieldDefinition::DeclaredByAnnotation {
-                                initialized_in_recognized_method: true,
-                                initialized_on_new_instance: false,
-                                ..
-                            }
-                        ) =>
-                        {
-                            InitializationStatus::Uninitialized
-                        }
+                        ClassFieldDefinition::DeclaredByAnnotation {
+                            initialized_in_recognized_method: true,
+                            initialized_on_new_instance: false,
+                            ..
+                        } => InitializationStatus::Uninitialized,
                         _ if static_info.sites == DefinitionSites::OnlyDefOrClass => {
                             InitializationStatus::Initialized
                         }
-                        FlowStyle::PossiblyUninitialized => {
-                            InitializationStatus::PossiblyUninitialized
-                        }
-                        FlowStyle::MaybeInitialized(nodes) => {
-                            InitializationStatus::Deferred(nodes.clone())
-                        }
-                        _ => InitializationStatus::Initialized,
+                        _ => initialized_style,
                     };
                     field_definitions.insert_hashed(
                         name.owned(),
@@ -6618,6 +6677,17 @@ impl Scopes {
                 }
             },
         );
+        if self.keep_scope_tree {
+            let children = self.pending.split_off(first_child);
+            self.pending.push(ScopeTrace::new(
+                class_body.range,
+                class_body.flow_barrier,
+                class_body.stat,
+                &class_body.flow,
+                children,
+            ));
+        }
+        self.pop(); // Also pop the annotation scope that wrapped the class body.
         (field_definitions, nn_module_registrations, redefinitions)
     }
 
@@ -7099,23 +7169,25 @@ impl Scopes {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ScopeTrace(ScopeTreeNode);
-
-impl ScopeTrace {
-    fn toplevel_scope(&self) -> &Scope {
-        &self.0.scope
+impl Scope {
+    pub(crate) fn into_trace(self, children: Vec<ScopeTrace>) -> ScopeTrace {
+        ScopeTrace::new(
+            self.range,
+            self.flow_barrier,
+            self.stat,
+            &self.flow,
+            children,
+        )
     }
 
     /// Names `del`eted at module scope.
     pub(crate) fn module_deletes(&self) -> &SmallSet<Name> {
-        &self.0.scope.deleted_names
+        &self.deleted_names
     }
 
     pub(crate) fn exportables(&self) -> SmallMap<Name, Exportable> {
         let mut exportables = SmallMap::new();
-        let scope = self.toplevel_scope();
-        for (name, static_info) in scope.stat.0.iter_hashed() {
+        for (name, static_info) in self.stat.0.iter_hashed() {
             // Definitions with empty names are not actually accessible and should not be considered
             // as exported. They are likely syntax errors, which are handled elsewhere.
             if name.as_str() == "" {
@@ -7125,7 +7197,7 @@ impl ScopeTrace {
                 continue;
             }
 
-            let exportable = match scope.flow.final_entry(name).and_then(|info| info.value()) {
+            let exportable = match self.flow.final_entry(name).and_then(|info| info.value()) {
                 Some(FlowValue { idx: key, .. }) => {
                     if let Some(ann) = static_info.annotation() {
                         Exportable::Initialized(key.after_loops(), Some(ann))
@@ -7139,24 +7211,17 @@ impl ScopeTrace {
         }
         exportables
     }
+}
 
+impl ScopeTrace {
     pub(crate) fn available_definitions(
         &self,
         table: &BindingTable,
         position: TextSize,
     ) -> SmallSet<Idx<Key>> {
         let mut collector = SmallSet::new();
-        self.0
-            .collect_available_definitions(table, position, &mut collector);
+        self.collect_available_definitions(table, position, &mut collector);
         collector
-    }
-
-    pub(crate) fn first_definition_range(
-        &self,
-        name: &Name,
-        position: TextSize,
-    ) -> Option<TextRange> {
-        self.0.first_definition_range(name, position)
     }
 }
 
@@ -11279,7 +11344,82 @@ impl<'a> BindingsBuilder<'a> {
 
 #[cfg(test)]
 mod tests {
+    use ruff_python_ast::PySourceType;
+
     use super::*;
+
+    #[test]
+    fn trace_skips_empty_wrappers_but_keeps_barriers_and_siblings() {
+        let range = TextRange::new(0.into(), 30.into());
+        let mut scopes = Scopes::module(range, true, false);
+        let name = Name::new_static("x");
+        let outer = Idx::new(0);
+        scopes.define_in_current_flow(Hashed::new(&name), outer, FlowStyle::Other);
+        for (i, start) in [(1, 5), (2, 15)] {
+            let body = TextRange::new(start.into(), (start + 5).into());
+            scopes.push(Scope::annotation(body));
+            scopes.push(Scope::function(body, Identifier::new("foo", body)));
+            scopes.define_in_current_flow(Hashed::new(&name), Idx::new(i), FlowStyle::Other);
+            scopes.pop_function_scope();
+            scopes.pop();
+        }
+        let (module, children, _) = scopes.finish();
+        let trace = module.into_trace(children);
+        assert_eq!(trace.children.len(), 2);
+        assert!(trace.children.iter().all(|child| child.children.is_empty()));
+        let table = BindingTable::default();
+        for (pos, expected) in [
+            (0, outer),
+            (10, Idx::new(1)),
+            (11, outer),
+            (15, Idx::new(2)),
+        ] {
+            let keys = trace.available_definitions(&table, pos.into());
+            assert_eq!(keys.iter().copied().collect::<Vec<_>>(), [expected]);
+        }
+    }
+
+    #[test]
+    fn captured_writes_in_nested_and_unreachable_suites() {
+        let (module, _, _) = Ast::parse(
+            r#"
+def outer():
+    x = 0
+    class Foo:
+        def inner(self):
+            if False:
+                nonlocal x
+            elif cond:
+                global a
+            else:
+                try:
+                    with manager:
+                        global b
+                except Exception:
+                    global c
+                else:
+                    global d
+                finally:
+                    global e
+            for item in items:
+                global f
+            else:
+                global g
+            while False:
+                global h
+            else:
+                match y:
+                    case _:
+                        global i
+"#,
+            PySourceType::Python,
+        );
+        let names = captured_writes(&module.body);
+        assert_eq!(
+            names.iter().map(Name::as_str).collect::<Vec<_>>(),
+            ["x", "a", "b", "c", "d", "e", "f", "g", "h", "i"]
+        );
+    }
 
     // A read assigns nothing, so marking a name initialized after a read that checked it keeps the
     // name's value and narrow.

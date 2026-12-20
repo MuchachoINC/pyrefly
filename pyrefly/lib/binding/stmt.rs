@@ -2025,7 +2025,7 @@ impl<'a> BindingsBuilder<'a> {
                                 ),
                                 if self.scopes.in_class_body() {
                                     FlowStyle::ClassField {
-                                        initial_value: maybe_ellipses,
+                                        initial_value: maybe_ellipses.map(Box::new),
                                     }
                                 } else {
                                     // A flow style might be already set for the name, e.g. if it was defined

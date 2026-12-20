@@ -565,6 +565,12 @@ impl ScopeFlow {
         self.slots[self.id(name)?.index()].info.as_ref()
     }
 
+    /// Once the scope is complete, field construction can consume a value's style.
+    pub(super) fn final_entry_mut(&mut self, name: Hashed<&Name>) -> Option<&mut FlowInfo> {
+        let id = self.id(name)?;
+        self.slots[id.index()].info.as_mut()
+    }
+
     /// Whether the current path has an entry for the name. Applying loop heads never adds or
     /// removes one.
     pub(super) fn contains(&self, name: Hashed<&Name>) -> bool {

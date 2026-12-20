@@ -634,7 +634,7 @@ impl<'a> BindingsBuilder<'a> {
                             &name.id,
                             &user,
                             FlowStyle::ClassField {
-                                initial_value: Some(value.clone()),
+                                initial_value: Some(Box::new(value.clone())),
                             },
                         );
                         // These names flow through the generic `MultiTargetAssign`, not the
@@ -917,7 +917,7 @@ impl<'a> BindingsBuilder<'a> {
                 FlowStyle::Other
             } else {
                 FlowStyle::ClassField {
-                    initial_value: Some((*value).clone()),
+                    initial_value: Some(value.clone()),
                 }
             }
         } else if let Some(base_idx) = receiver_idx {

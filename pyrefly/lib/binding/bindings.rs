@@ -1610,7 +1610,7 @@ impl Bindings {
         builder.record_unused_imports(unused_imports);
         let labels = builder.scopes.take_labels().into_boxed_slice();
         let written_facets = builder.scopes.take_written_facets().into_boxed_slice();
-        let (scope_trace, unset_nodes) = builder.scopes.finish();
+        let (scope_trace, children, unset_nodes) = builder.scopes.finish();
 
         let exported = exports.exports(lookup);
         let is_typing_extensions = module_info.name() == ModuleName::typing_extensions();
@@ -1691,7 +1691,7 @@ impl Bindings {
             dunder_all_entries,
             dunder_slots_entries: Vec::new(),
             scope_trace: if enable_trace {
-                Some(scope_trace)
+                Some(scope_trace.into_trace(children))
             } else {
                 None
             },
@@ -2208,14 +2208,13 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Links `range`, an occurrence of a `global` or `nonlocal` name, to the captured definition,
     /// or to the definition that the captured definition links to, so that a link target has no
-    /// link of its own.
-    fn link_captured_definition(&mut self, range: TextRange, name: &Name) {
-        if let Some(links) = &mut self.linked_definitions
-            && let Some(captured) = self.scopes.captured_definition_range(name)
-        {
-            let target = links.get(&captured).copied().unwrap_or(captured);
-            links.insert(range, target);
-        }
+    /// link of its own. Return the immediate definition for parameter tracking.
+    fn link_captured_definition(&mut self, range: TextRange, name: &Name) -> Option<TextRange> {
+        let links = self.linked_definitions.as_mut()?;
+        let captured = self.scopes.captured_definition_range(name)?;
+        let target = links.get(&captured).copied().unwrap_or(captured);
+        links.insert(range, target);
+        Some(captured)
     }
 
     /// Record that an annotation-only declaration was subsequently initialized by a non-annotated assignment.
@@ -3872,19 +3871,15 @@ impl<'a> BindingsBuilder<'a> {
         }
         if self.linked_definitions.is_some()
             && let Key::Definition(definition) = self.table.get::<Key>().0.idx_to_key(idx)
-            && self.scopes.is_mutable_capture(name)
+            && let Some(captured) = self.link_captured_definition(definition.range(), name)
+            && let Some(captured_idx) = self
+                .table
+                .get::<Key>()
+                .0
+                .key_to_idx(&Key::Definition(ShortIdentifier::from_text_range(captured)))
+            && self.parameter_definitions.contains(&captured_idx)
         {
-            self.link_captured_definition(definition.range(), name);
-            if let Some(captured) = self.scopes.captured_definition_range(name)
-                && let Some(captured_idx) = self
-                    .table
-                    .get::<Key>()
-                    .0
-                    .key_to_idx(&Key::Definition(ShortIdentifier::from_text_range(captured)))
-                && self.parameter_definitions.contains(&captured_idx)
-            {
-                self.parameter_definitions.insert(idx);
-            }
+            self.parameter_definitions.insert(idx);
         }
         // A class body stores the name in its namespace, whose `__setitem__` may raise.
         if self.scopes.in_class_body() {
