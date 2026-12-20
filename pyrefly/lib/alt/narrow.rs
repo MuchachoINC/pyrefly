@@ -2277,8 +2277,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     ty.clone()
                 }
             }
-            AtomicNarrowOp::Call(func, args) | AtomicNarrowOp::NotCall(func, args) => {
-                if let Some(resolved_op) = self.resolve_narrowing_call(func, args, range, errors) {
+            AtomicNarrowOp::Call(call) | AtomicNarrowOp::NotCall(call) => {
+                if let Some(resolved_op) =
+                    self.resolve_narrowing_call(&call.func, &call.arguments, range, errors)
+                {
                     if matches!(op, AtomicNarrowOp::Call(..)) {
                         self.atomic_narrow(ty, &resolved_op, range, errors)
                     } else {
@@ -2645,11 +2647,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     return type_info.clone();
                 };
                 let Some(op_for_narrow) = (match op {
-                    AtomicNarrowOp::Call(func, args) => {
-                        self.resolve_narrowing_call(func.as_ref(), args, range, errors)
+                    AtomicNarrowOp::Call(call) => {
+                        self.resolve_narrowing_call(&call.func, &call.arguments, range, errors)
                     }
-                    AtomicNarrowOp::NotCall(func, args) => self
-                        .resolve_narrowing_call(func.as_ref(), args, range, errors)
+                    AtomicNarrowOp::NotCall(call) => self
+                        .resolve_narrowing_call(&call.func, &call.arguments, range, errors)
                         .map(|resolved_op| resolved_op.negate()),
                     _ => Some(op.clone()),
                 }) else {

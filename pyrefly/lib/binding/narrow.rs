@@ -8,6 +8,7 @@
 use std::fmt;
 use std::mem;
 use std::mem::Discriminant;
+use std::sync::Arc;
 
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -148,8 +149,8 @@ pub(crate) enum AtomicNarrowOp {
     IsMapping,
     IsNotMapping,
     /// (func, args) for a function call that may narrow the type of its first argument.
-    Call(Box<Expr>, Arguments),
-    NotCall(Box<Expr>, Arguments),
+    Call(Arc<ExprCall>),
+    NotCall(Arc<ExprCall>),
     /// A narrow op applies to a name; these operations mean we are narrowing to the case
     /// when that name evaluates to a truthy or falsy value.
     IsTruthy,
@@ -293,17 +294,17 @@ impl DisplayWith<Module> for AtomicNarrowOp {
             AtomicNarrowOp::IsNotSequence => write!(f, "IsNotSequence"),
             AtomicNarrowOp::IsMapping => write!(f, "IsMapping"),
             AtomicNarrowOp::IsNotMapping => write!(f, "IsNotMapping"),
-            AtomicNarrowOp::Call(expr, arguments) => write!(
+            AtomicNarrowOp::Call(call) => write!(
                 f,
                 "Call({}, {})",
-                expr.display_with(ctx),
-                arguments.display_with(ctx)
+                call.func.display_with(ctx),
+                call.arguments.display_with(ctx)
             ),
-            AtomicNarrowOp::NotCall(expr, arguments) => write!(
+            AtomicNarrowOp::NotCall(call) => write!(
                 f,
                 "NotCall({}, {})",
-                expr.display_with(ctx),
-                arguments.display_with(ctx)
+                call.func.display_with(ctx),
+                call.arguments.display_with(ctx)
             ),
             AtomicNarrowOp::IsTruthy => write!(f, "IsTruthy"),
             AtomicNarrowOp::IsFalsy => write!(f, "IsFalsy"),
@@ -416,14 +417,14 @@ impl AtomicNarrowOp {
             Self::IsNotSequence => Some(format!("not isinstance({subject}, Sequence)")),
             Self::IsMapping => Some(format!("isinstance({subject}, Mapping)")),
             Self::IsNotMapping => Some(format!("not isinstance({subject}, Mapping)")),
-            Self::Call(expr, arguments) => {
-                let func = snippet(expr.range())?;
-                let args = snippet(arguments.range()).unwrap_or_default();
+            Self::Call(call) => {
+                let func = snippet(call.func.range())?;
+                let args = snippet(call.arguments.range()).unwrap_or_default();
                 Some(format!("{func}{args}"))
             }
-            Self::NotCall(expr, arguments) => {
-                let func = snippet(expr.range())?;
-                let args = snippet(arguments.range()).unwrap_or_default();
+            Self::NotCall(call) => {
+                let func = snippet(call.func.range())?;
+                let args = snippet(call.arguments.range()).unwrap_or_default();
                 Some(format!("not {func}{args}"))
             }
             Self::IsTruthy => Some(subject.to_owned()),
@@ -497,8 +498,8 @@ impl AtomicNarrowOp {
             Self::NotTypeIs(ty, args) => Self::TypeIs(ty.clone(), args.clone()),
             Self::TypeEq(v) => Self::TypeNotEq(v.clone()),
             Self::TypeNotEq(v) => Self::TypeEq(v.clone()),
-            Self::Call(f, args) => Self::NotCall(f.clone(), args.clone()),
-            Self::NotCall(f, args) => Self::Call(f.clone(), args.clone()),
+            Self::Call(call) => Self::NotCall(call.clone()),
+            Self::NotCall(call) => Self::Call(call.clone()),
             Self::IsTruthy => Self::IsFalsy,
             Self::IsFalsy => Self::IsTruthy,
             Self::PolarsColumnMutation(kind) => Self::PolarsColumnMutation(kind.clone()),
@@ -1181,10 +1182,12 @@ impl NarrowOps {
             NarrowingSubject::Name(name) => (name, None),
             NarrowingSubject::Facets(name, facets) => (name, Some(facets)),
         };
-        if let Some((existing, _)) = self.0.get_mut(&name) {
-            existing.and(NarrowOp::Atomic(prop, op));
-        } else {
-            self.0.insert(name, (NarrowOp::Atomic(prop, op), range));
+        let op = NarrowOp::Atomic(prop, op);
+        match self.0.entry(name) {
+            Entry::Occupied(mut e) => e.get_mut().0.and(op),
+            Entry::Vacant(e) => {
+                e.insert((op, range));
+            }
         }
     }
 
@@ -1194,8 +1197,23 @@ impl NarrowOps {
         op: AtomicNarrowOp,
         range: TextRange,
     ) {
-        for subject in expr_to_subjects(expr) {
-            self.and_atomic_for_subject(subject, op.clone(), range);
+        self.and_lazy(expr, || op, range);
+    }
+
+    /// Only a walrus can have more than one subject. Don't copy the operands of a
+    /// comparison or call when nothing can be narrowed, or clone the op for one subject.
+    fn and_lazy(&mut self, expr: &Expr, make: impl FnOnce() -> AtomicNarrowOp, range: TextRange) {
+        if let Expr::Name(name) = expr {
+            self.and_atomic_for_subject(NarrowingSubject::Name(name.id.clone()), make(), range);
+            return;
+        }
+        let mut subjects = expr_to_subjects(expr);
+        if let Some(last) = subjects.pop() {
+            let op = make();
+            for subject in subjects {
+                self.and_atomic_for_subject(subject, op.clone(), range);
+            }
+            self.and_atomic_for_subject(last, op, range);
         }
     }
 
@@ -1467,21 +1485,16 @@ impl NarrowOps {
                 // This cannot be a TypeGuard/TypeIs function call, since the first argument is a string literal
                 Self::from_single_narrow_op(e, AtomicNarrowOp::IsTruthy, e.range())
             }
-            Expr::Call(
-                test @ ExprCall {
-                    node_index: _,
-                    range_start: _,
-                    func,
-                    arguments: args @ Arguments { args: posargs, .. },
-                },
-            ) if !posargs.is_empty() => {
-                // This may be a function call that narrows the type of its first argument. Record
-                // it as a possible narrowing operation that we'll resolve in the answers phase.
-                Self::from_single_narrow_op(
-                    &posargs[0],
-                    AtomicNarrowOp::Call(Box::new((**func).clone()), args.clone()),
+            Expr::Call(test) if let Some(arg) = test.arguments.args.first() => {
+                // The solver decides whether this call narrows its first argument. Both
+                // outcomes use the same syntax, including all the remaining arguments.
+                let mut ops = Self::new();
+                ops.and_lazy(
+                    arg,
+                    || AtomicNarrowOp::Call(Arc::new(test.clone())),
                     test.range(),
-                )
+                );
+                ops
             }
             Expr::Named(named) => {
                 let mut target_narrow = Self::from_single_narrow_op(
