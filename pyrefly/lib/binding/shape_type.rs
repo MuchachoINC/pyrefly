@@ -11,7 +11,6 @@ use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::keywords::is_valid_identifier;
-use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::quantified::AnchorIndex;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedAnchor;
@@ -271,10 +270,6 @@ impl ShapeDeclarations {
     pub(crate) fn shaped_annotation_metadata(&self, range: TextRange) -> Option<&str> {
         self.shaped_annotations.get(&range).map(Box::as_ref)
     }
-}
-
-pub(crate) struct ShapeFunctionMetadata {
-    pub(crate) type_shape_dsl_def: Option<Arc<ParsedTypeShapeDslFunction>>,
 }
 
 impl BindingsBuilder<'_> {
@@ -584,44 +579,23 @@ impl BindingsBuilder<'_> {
         )
     }
 
-    /// Bind shape-specific function decorators before ordinary decorator processing consumes them.
-    pub(crate) fn record_shape_function_metadata(
-        &mut self,
+    /// Parse a shape transform before binding consumes its decorators and body.
+    pub(crate) fn parse_type_shape_dsl_function(
+        &self,
         function: &StmtFunctionDef,
         is_top_level: bool,
-        enclosing_class: Option<Idx<KeyClass>>,
-        def_index: FuncDefIndex,
-    ) -> ShapeFunctionMetadata {
-        let is_type_shape_dsl = function.decorator_list.iter().any(|decorator| {
-            self.as_special_export(&decorator.expression)
-                == Some(SpecialExport::TypeShapeDslFunction)
-        });
-
-        let type_shape_dsl_def = if is_type_shape_dsl {
-            match ParsedTypeShapeDslFunction::try_new(function.clone(), is_top_level) {
-                Ok(definition) => Some(Arc::new(definition)),
-                Err(error) => {
-                    self.error(
-                        error.range,
-                        ErrorKind::InvalidArgument,
-                        format!("@shape_transform {}", error.message),
-                    );
-                    None
-                }
+    ) -> Option<Arc<ParsedTypeShapeDslFunction>> {
+        match ParsedTypeShapeDslFunction::try_new(function.clone(), is_top_level) {
+            Ok(definition) => Some(Arc::new(definition)),
+            Err(error) => {
+                self.error(
+                    error.range,
+                    ErrorKind::InvalidArgument,
+                    format!("@shape_transform {}", error.message),
+                );
+                None
             }
-        } else {
-            None
-        };
-
-        self.record_shape_declaration(
-            &function.decorator_list,
-            &function.name,
-            function.range().end(),
-            ShapeDeclarationOwner::Function(enclosing_class),
-            QuantifiedAnchor::Function(def_index),
-        );
-
-        ShapeFunctionMetadata { type_shape_dsl_def }
+        }
     }
 
     /// Record a shape declaration against the range its names are in scope for,

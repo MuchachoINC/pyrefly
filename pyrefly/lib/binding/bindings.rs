@@ -2518,9 +2518,9 @@ impl<'a> BindingsBuilder<'a> {
             // believes nothing passes. Reporting it would condemn the idiom, so the gate holds
             // until the first statement that is not one; a `raise` leaves nothing for it to
             // describe, since the certain region takes over right after.
-            let is_marker = is_divergence_marker(&x, self.sys_info);
-            if !is_yield
-                && !is_marker
+            if self.pending_gate.is_some()
+                && !is_yield
+                && !is_divergence_marker(&x, self.sys_info)
                 && let Some(condition) = self.pending_gate.take()
                 && can_open_region
                 && !starts_certain_region
@@ -2574,32 +2574,40 @@ impl<'a> BindingsBuilder<'a> {
             // whole region reachable along `x`'s last statement, and binding descends into that
             // same region and walks it again for each statement nested inside, so a suite whose
             // last statement is a deep nest of compound statements is rescanned once per level.
-            let paths = (!is_expr_stmt && iter.peek().is_some())
-                .then(|| function_last_expressions(slice::from_ref(&x), self.sys_info, false))
-                .flatten()
-                // An answer the environment decided holds for this configuration only, and a
-                // suite dead under one configuration is live under another. An exhaustive
-                // `match` path is kept: its deadness comes from narrowing, which `assert_never`
-                // relies on, but that statement is a divergence marker, and the gate skips those
-                // rather than refusing the proof. An `if` chain's fall-through counts as dead
-                // code only when its test settles it.
-                .filter(|paths| {
-                    !paths.decided_by_environment
-                        && !paths.clauses.is_empty()
-                        && paths.clauses.iter().any(|c| !c.is_empty())
-                })
-                .map(|paths| {
-                    paths
-                        .clauses
-                        .into_iter()
-                        .map(|clause| {
-                            clause
-                                .into_iter()
-                                .map(|path| self.last_path(path))
-                                .collect::<Box<[_]>>()
-                        })
-                        .collect::<Box<[_]>>()
-                });
+            let paths = (matches!(
+                x,
+                Stmt::If(_)
+                    | Stmt::Match(_)
+                    | Stmt::Try(_)
+                    | Stmt::With(_)
+                    | Stmt::For(_)
+                    | Stmt::While(_)
+            ) && iter.peek().is_some())
+            .then(|| function_last_expressions(slice::from_ref(&x), self.sys_info, false))
+            .flatten()
+            // An answer the environment decided holds for this configuration only, and a
+            // suite dead under one configuration is live under another. An exhaustive
+            // `match` path is kept: its deadness comes from narrowing, which `assert_never`
+            // relies on, but that statement is a divergence marker, and the gate skips those
+            // rather than refusing the proof. An `if` chain's fall-through counts as dead
+            // code only when its test settles it.
+            .filter(|paths| {
+                !paths.decided_by_environment
+                    && !paths.clauses.is_empty()
+                    && paths.clauses.iter().any(|c| !c.is_empty())
+            })
+            .map(|paths| {
+                paths
+                    .clauses
+                    .into_iter()
+                    .map(|clause| {
+                        clause
+                            .into_iter()
+                            .map(|path| self.last_path(path))
+                            .collect::<Box<[_]>>()
+                    })
+                    .collect::<Box<[_]>>()
+            });
             self.stmt(x, parent);
             // A gate still pending was skipped by the `yield` or marker carve-out above and must
             // survive to the statement that carve-out is holding it for. Neither a `yield` nor a

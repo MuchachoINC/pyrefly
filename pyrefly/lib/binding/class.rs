@@ -323,8 +323,12 @@ impl<'a> BindingsBuilder<'a> {
         // use a type variable.
         let mut may_have_legacy_tparams = false;
         let bases_range = x.arguments.as_ref().map(|arguments| arguments.range);
-        let bases = x.bases().map(|base| {
-            let mut base = base.clone();
+        let (bases, mut keywords) = x
+            .arguments
+            .take()
+            .map(|args| (args.args, args.keywords))
+            .unwrap_or_default();
+        let bind_base = |mut base: Expr| {
             if self.shape_comments.annotations.contains_key(&base.range())
                 && !matches!(
                     self.base_class_of(base.clone(), BaseClassSite::ClassStatement),
@@ -413,7 +417,8 @@ impl<'a> BindingsBuilder<'a> {
                 );
             }
             base_class
-        });
+        };
+        let bases: Arc<[BaseClass]> = bases.into_iter().map(bind_base).collect();
 
         let mut has_protocol_base = false;
         for base in bases.iter() {
@@ -434,24 +439,20 @@ impl<'a> BindingsBuilder<'a> {
             }
         }
 
-        let mut keywords = Vec::new();
-        if let Some(args) = &mut x.arguments {
-            args.keywords.iter_mut().for_each(|keyword| {
-                if keyword
-                    .arg
-                    .as_ref()
-                    .is_some_and(|name| name.id == "extra_items")
-                {
-                    // TypedDict's `extra_items` keyword is a type expression.
-                    may_have_legacy_tparams = true;
-                    self.with_evaluated_types(|this| {
-                        this.ensure_type(&mut keyword.value, Evaluation::Eager)
-                    });
-                } else {
-                    self.ensure_expr(&mut keyword.value, class_object.usage());
-                }
-                keywords.push(keyword.clone());
-            });
+        for keyword in &mut keywords {
+            if keyword
+                .arg
+                .as_ref()
+                .is_some_and(|name| name.id == "extra_items")
+            {
+                // TypedDict's `extra_items` keyword is a type expression.
+                may_have_legacy_tparams = true;
+                self.with_evaluated_types(|this| {
+                    this.ensure_type(&mut keyword.value, Evaluation::Eager)
+                });
+            } else {
+                self.ensure_expr(&mut keyword.value, class_object.usage());
+            }
         }
         // Once its bases and keywords are evaluated, a class statement runs its body and calls its
         // metaclass, either of which may raise before the class's name is bound. The body runs in
@@ -460,8 +461,6 @@ impl<'a> BindingsBuilder<'a> {
         if !is_generic {
             self.scopes.push(Scope::annotation(x.range));
         }
-        let bases: Arc<[BaseClass]> = Arc::from(bases.into_boxed_slice());
-
         self.insert_binding_idx(
             class_indices.base_type_idx,
             BindingClassBaseType {
@@ -761,7 +760,7 @@ impl<'a> BindingsBuilder<'a> {
             BindingClassMetadata {
                 class_idx: class_indices.class_idx,
                 bases,
-                keywords: keywords.into_boxed_slice(),
+                keywords: keywords.into(),
                 decorators: decorators.into_boxed_slice(),
                 is_new_type: false,
                 pydantic_config_dict,
@@ -786,13 +785,15 @@ impl<'a> BindingsBuilder<'a> {
         for (i, stmt) in body.iter().enumerate() {
             if let Stmt::FunctionDef(func_def) = stmt {
                 let first_range = *first_function_ranges
-                    .entry(func_def.name.id.clone())
+                    .entry(&func_def.name.id)
                     .or_insert(func_def.name.range);
                 let doc_ranges = function_doc_ranges(func_def);
                 if !doc_ranges.is_empty() {
-                    field_docstrings.insert(func_def.name.range, doc_ranges.clone());
                     // Class field metadata points at the first declaration in an overload chain,
                     // while its documentation belongs to the implementation.
+                    if first_range != func_def.name.range {
+                        field_docstrings.insert(func_def.name.range, doc_ranges.clone());
+                    }
                     field_docstrings.insert(first_range, doc_ranges);
                 }
                 // A field defined in a method is keyed by its first assignment there.

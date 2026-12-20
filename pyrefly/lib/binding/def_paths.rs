@@ -5,19 +5,19 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use fxhash::FxHashMap;
 use pyrefly_types::def_path::DefPath;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
-use starlark_map::small_map::SmallMap;
 
 /// The paths of the definitions of a module, as the binder reaches them in source order: the path
 /// and index of each definition by the range of its name, and how many definitions with each name
 /// the binder has reached so far in each scope.
 #[derive(Debug, Default)]
 pub(crate) struct DefPaths {
-    paths: SmallMap<TextRange, (DefPath, u32)>,
-    counts: SmallMap<(DefPath, Name), u32>,
+    paths: FxHashMap<TextRange, (DefPath, u32)>,
+    counts: FxHashMap<(DefPath, Name), u32>,
 }
 
 impl DefPaths {
