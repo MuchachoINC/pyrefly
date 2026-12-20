@@ -30,6 +30,7 @@ use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::class::ClassDefId;
 use pyrefly_types::type_info::JoinStyle;
+use pyrefly_types::types::AnyStyle;
 use pyrefly_util::suggest::Candidate;
 use pyrefly_util::suggest::Search;
 use pyrefly_util::suggest::char_mask;
@@ -4758,9 +4759,8 @@ impl Scopes {
     pub(crate) fn record_self_attr_assign(
         &mut self,
         x: &ExprAttribute,
-        value: ExprOrBinding,
+        value: Option<&ExprOrBinding>,
         annotation: Option<Idx<KeyAnnotation>>,
-        has_value: bool,
     ) -> bool {
         self.record_self_attr_assign_named(
             SelfAttrAssignTarget {
@@ -4768,9 +4768,12 @@ impl Scopes {
                 name: &x.attr,
                 instance_only: false,
             },
-            value,
+            || match value {
+                Some(value) => value.clone(),
+                None => ExprOrBinding::Binding(Binding::Any(AnyStyle::Implicit)),
+            },
             annotation,
-            has_value,
+            value.is_some(),
         )
     }
 
@@ -4780,7 +4783,7 @@ impl Scopes {
     pub(crate) fn record_self_attr_assign_named(
         &mut self,
         target: SelfAttrAssignTarget<'_>,
-        value: ExprOrBinding,
+        value: impl FnOnce() -> ExprOrBinding,
         annotation: Option<Idx<KeyAnnotation>>,
         has_value: bool,
     ) -> bool {
@@ -4815,6 +4818,7 @@ impl Scopes {
                 .instance_attribute_initialization
                 .insert(name.id.clone(), InitializationStatus::Initialized);
         }
+        let value = value();
         if let Some(attr) = method_scope.instance_attributes.get_mut(&name.id) {
             // Accumulate subsequent assignments in the method.
             attr.values.push(value);

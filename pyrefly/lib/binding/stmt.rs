@@ -130,7 +130,6 @@ use crate::binding::scope::Scope;
 use crate::binding::scope::SelfAttrAssignTarget;
 use crate::binding::scope::TerminationKind;
 use crate::binding::scope::TestPath;
-use crate::binding::target::Store;
 use crate::export::definitions::Definitions;
 use crate::export::definitions::MutableCaptureKind;
 use crate::export::special::SpecialExport;
@@ -1085,16 +1084,16 @@ impl<'a> BindingsBuilder<'a> {
     /// `Key::Anon` range).
     fn bind_multi_target_named_tuple(
         &mut self,
-        targets: &mut [Expr],
+        targets: Vec<Expr>,
         call: &mut ExprCall,
         kind: SpecialExport,
     ) {
         let Some(rhs_idx) = self.bind_inline_functional_named_tuple(call, kind) else {
             return;
         };
-        for target in targets.iter_mut() {
+        for target in targets {
             let range = target.range();
-            self.bind_target_no_expr(target, &|ann| {
+            self.bind_owned_target(target, &|ann| {
                 Binding::MultiTargetAssign(ann, rhs_idx, range, None)
             });
         }
@@ -1900,9 +1899,9 @@ impl<'a> BindingsBuilder<'a> {
                         | SpecialExport::CollectionsNamedTuple),
                     ) = self.as_special_export(&call.func)
                 {
-                    self.bind_multi_target_named_tuple(&mut x.targets, call, special);
+                    self.bind_multi_target_named_tuple(x.targets, call, special);
                 } else {
-                    self.bind_targets_with_value(&mut x.targets, &mut x.value);
+                    self.bind_targets_with_value(x.targets, x.value);
                 }
             }
             Stmt::AnnAssign(mut x) => match *x.target {
@@ -2056,50 +2055,20 @@ impl<'a> BindingsBuilder<'a> {
                     }
                 }
                 Expr::Attribute(attr) => {
-                    let mut attr = attr;
-                    let attr_name = attr.attr.id.clone();
                     self.ensure_type(&mut x.annotation, self.annotation_evaluation());
                     self.check_final_in_loop(&x.annotation);
                     let ann_key = self.insert_binding(
                         KeyAnnotation::AttrAnnotation(x.annotation.range()),
                         BindingAnnotation::AnnotateExpr(
-                            AnnotationTarget::AttrAssign(attr_name.clone()),
+                            AnnotationTarget::AttrAssign(attr.attr.id.clone()),
                             *x.annotation,
                             None,
                             None,
                         ),
                     );
-                    let has_value = x.value.is_some();
-                    let value = match x.value {
-                        Some(mut assigned) => self.bind_attr_assign(
-                            attr.clone(),
-                            &mut assigned,
-                            |_attr, value, _| ExprOrBinding::Expr(value.clone()),
-                            Store::Plain,
-                        ),
-                        _ => {
-                            self.ensure_expr(&mut attr.value, &mut Usage::Unchecked);
-                            ExprOrBinding::Binding(Binding::Any(AnyStyle::Implicit))
-                        }
-                    };
-                    if !self.scopes.record_self_attr_assign(
-                        &attr,
-                        value.clone(),
-                        Some(ann_key),
-                        has_value,
-                    ) {
-                        self.error(
-                            x.range,
-                            ErrorKind::BadAssignment,
-                            format!(
-                                "Cannot annotate non-self attribute `{}.{}`",
-                                self.module_info.display(&attr.value),
-                                attr_name,
-                            ),
-                        );
-                    }
+                    self.bind_annotated_attr(attr, x.value, ann_key, x.range);
                 }
-                mut target => {
+                target => {
                     if matches!(&target, Expr::Subscript(..)) {
                         // Note that for Expr::Subscript Python won't fail at runtime,
                         // but Mypy and Pyright both error here, so let's do the same.
@@ -2121,15 +2090,13 @@ impl<'a> BindingsBuilder<'a> {
                             parent,
                         ),
                         None => {
-                            self.bind_target_no_expr(&mut target, &|_| {
-                                Binding::Any(AnyStyle::Error)
-                            });
+                            self.bind_owned_target(target, &|_| Binding::Any(AnyStyle::Error));
                         }
                     }
                 }
             },
             Stmt::AugAssign(mut x) => {
-                match x.target.as_ref() {
+                match x.target.as_mut() {
                     Expr::Name(name) => {
                         let mut assigned = self
                             .declare_current_idx(Key::Definition(ShortIdentifier::expr_name(name)));
@@ -2144,43 +2111,17 @@ impl<'a> BindingsBuilder<'a> {
                         // The operator runs once the value is evaluated.
                         self.scopes.raise_point(Op::AugmentedOperator);
                         let ann = self.bind_current(&name.id, &assigned, FlowStyle::Other);
-                        let binding = Binding::AugAssign(ann, Box::new(x.clone()));
+                        let binding = Binding::AugAssign(ann, Box::new(x));
                         self.insert_binding_current(assigned, binding);
                     }
-                    Expr::Attribute(attr) => {
-                        let mut x_cloned = x.clone();
-                        self.bind_attr_assign(
-                            attr.clone(),
-                            &mut x.value,
-                            move |attr, value, ann| {
-                                *x_cloned.target = Expr::Attribute(attr.clone());
-                                *x_cloned.value = value.clone();
-                                ExprOrBinding::Binding(Binding::AugAssign(ann, Box::new(x_cloned)))
-                            },
-                            Store::Augmented,
-                        );
-                    }
-                    Expr::Subscript(subscr) => {
-                        let mut x_cloned = x.clone();
-                        self.bind_subscript_assign(
-                            subscr.clone(),
-                            &mut x.value,
-                            move |subscr, value, ann| {
-                                *x_cloned.target = Expr::Subscript(subscr.clone());
-                                *x_cloned.value = value.clone();
-                                ExprOrBinding::Binding(Binding::AugAssign(ann, Box::new(x_cloned)))
-                            },
-                            Store::Augmented,
-                        );
-                    }
+                    Expr::Attribute(_) | Expr::Subscript(_) => self.bind_augmented_facet(x),
                     illegal_target => {
                         // Most structurally invalid targets become errors in the parser, which we propagate so there
                         // is no need for duplicate errors. But we do want to catch unbound names (which the parser
                         // will not catch)
                         //
                         // We don't track first-usage in this context, since we won't analyze the usage anyway.
-                        let mut e = illegal_target.clone();
-                        self.ensure_expr(&mut e, &mut Usage::Unchecked);
+                        self.ensure_expr(illegal_target, &mut Usage::Unchecked);
                         // Even though the assignment target is invalid, we still need to analyze the RHS so errors
                         // (like invalid walrus targets) are reported.
                         self.ensure_expr(&mut x.value, &mut Usage::Unchecked);
@@ -2245,7 +2186,7 @@ impl<'a> BindingsBuilder<'a> {
                     );
                 }
             }
-            Stmt::For(mut x) => {
+            Stmt::For(x) => {
                 let mut loop_header_targets = SmallSet::new();
                 Ast::expr_lvalue(&x.target, &mut |name| {
                     loop_header_targets.insert(name.id.clone());
@@ -2253,32 +2194,24 @@ impl<'a> BindingsBuilder<'a> {
                 // Check if the iterable is definitely non-empty before binding
                 // (must be done before x.iter is moved)
                 let loop_definitely_runs = self.is_definitely_nonempty_iterable(&x.iter);
-                let is_unpacking = matches!(&*x.target, Expr::Tuple(_) | Expr::List(_));
-                let in_class_body = self.scopes.in_class_body();
                 // Fetching an item may raise before the target is stored, the first time and on
                 // every path back to the loop's head, and so may storing it.
                 let iteration_may_raise = !iteration_cannot_raise(x.is_async, &x.iter);
                 let store_may_raise = raise_flags(&x.target).operation != Raise::Never;
+                // Collect mentions while the header is still available. Only the body
+                // and the `else` suite contribute names to this loop.
+                let names = self
+                    .loop_mentions
+                    .take(x.range, |mentions| mentions.walk_for(&x));
                 self.bind_loop_target(
-                    &mut x.target,
-                    &mut x.iter,
-                    &|expr, ann| {
-                        Binding::IterableValueLoop(
-                            ann,
-                            Box::new(expr.clone()),
-                            IsAsync::new(x.is_async),
-                            is_unpacking,
-                            in_class_body,
-                        )
-                    },
+                    *x.target,
+                    x.iter,
+                    IsAsync::new(x.is_async),
                     iteration_may_raise,
                 );
                 // Note that we set up the loop *after* the header is fully bound, because the
                 // loop iterator is only evaluated once before the loop begins. But the loop header
                 // targets - which get re-bound each iteration - are excluded from the loop Phi logic.
-                let names = self
-                    .loop_mentions
-                    .take(x.range, |mentions| mentions.walk_for(&x));
                 self.setup_loop(
                     x.range,
                     &loop_header_targets,
@@ -2684,11 +2617,11 @@ impl<'a> BindingsBuilder<'a> {
                             entry = Some(checkpoint);
                         }
                     }
-                    if let Some(mut opts) = item.optional_vars {
+                    if let Some(opts) = item.optional_vars {
                         let make_binding = |ann| {
                             Binding::ContextValue(ann, context_idx, expr_range, kind, in_class_body)
                         };
-                        self.bind_target_no_expr(&mut opts, &make_binding);
+                        self.bind_owned_target(*opts, &make_binding);
                     } else {
                         self.insert_binding(
                             Key::ContextValue(item_range),
@@ -3288,7 +3221,7 @@ impl<'a> BindingsBuilder<'a> {
                                 name: &name,
                                 instance_only: is_object_setattr,
                             },
-                            ExprOrBinding::Expr(value.clone()),
+                            || ExprOrBinding::Expr(value.clone()),
                             None,
                             true,
                         ) && let Some(literals) = &mut self.setattr_name_literals
