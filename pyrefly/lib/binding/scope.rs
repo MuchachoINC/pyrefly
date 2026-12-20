@@ -1278,25 +1278,6 @@ impl FlowInfo {
         }
     }
 
-    fn updated_value(&self, idx: Idx<Key>, style: FlowStyle, in_loop: bool) -> Self {
-        Self {
-            value: Some(FlowValue {
-                idx: FlowIdx::Key(idx),
-                style,
-            }),
-            // Note that any existing narrow is wiped when a new value is bound.
-            narrow: None,
-            class_read: ClassRead::Unchecked,
-            chain: NarrowChain::default(),
-            loop_prior: if in_loop {
-                self.loop_prior
-            } else {
-                FlowIdx::Key(idx)
-            },
-            facet_writes: None,
-        }
-    }
-
     fn updated_narrow(&self, idx: Idx<Key>, in_loop: bool) -> Self {
         Self {
             value: self.value.clone(),
@@ -3059,8 +3040,12 @@ impl Scope {
     }
 
     /// Replace a value and invalidate all relationships that depend on its previous value.
-    fn define_value(&mut self, name: Hashed<&Name>, idx: Idx<Key>, style: FlowStyle) {
-        let in_loop = !self.loops.is_empty();
+    fn define_value(
+        &mut self,
+        name: Hashed<&Name>,
+        idx: Idx<Key>,
+        style: FlowStyle,
+    ) -> Option<(FlowIdx, bool)> {
         self.flow.facts.excluded_none_pairs.invalidate(name.key());
         // Reassigning a guarded name keeps it initialized, so only a guard write invalidates.
         // An active fact stays true because its name is initialized on this path.
@@ -3068,12 +3053,26 @@ impl Scope {
             .facts
             .guarded_initializations
             .retain(|fact| fact.active || fact.guard != **name.key());
-        self.update_flow(name, |info| {
-            Some(match info {
-                None => FlowInfo::new_value(idx, style),
-                Some(info) => info.updated_value(idx, style, in_loop),
-            })
+        // An assignment replaces the entire entry except for the loop prior.
+        let id = self.flow.intern(name);
+        let mut value = FlowInfo::new_value(idx, style);
+        let previous = self.flow_info_of(id).and_then(|prior| {
+            if !self.loops.is_empty() {
+                value.loop_prior = prior.loop_prior;
+            }
+            let prior = prior.value.as_ref()?;
+            // A bare annotation without an initial value is not an assignment
+            // for the all-caps final check. Class fields have their own style.
+            let assigned = !matches!(
+                prior.style,
+                FlowStyle::Uninitialized
+                    | FlowStyle::PossiblyUninitialized
+                    | FlowStyle::MaybeInitialized(_)
+            );
+            Some((prior.idx, assigned))
         });
+        self.flow.write(id, Some(value));
+        previous
     }
 
     /// Take the live path since `start`, whose mark is the innermost open mark, returning the
@@ -5029,17 +5028,24 @@ impl Scopes {
     ///
     /// A caller of this function promises to create a binding for `idx`.
     ///
-    /// Returns a `NameWriteInfo` with information that bindings code may need,
-    /// e.g. to validate against annotations and/or keep track of `Anywhere` bindings.
+    /// Returns the static write information and the previous value (its index
+    /// and whether it counts as an assignment for the all-caps final check).
     pub(crate) fn define_in_current_flow(
         &mut self,
         name: Hashed<&Name>,
         idx: Idx<Key>,
         style: FlowStyle,
-    ) -> Option<NameWriteInfo> {
-        self.current_mut().define_value(name, idx, style);
-        let static_info = self.current().stat.0.get_hashed(name)?;
-        Some(static_info.as_name_write_info())
+    ) -> (Option<NameWriteInfo>, Option<(FlowIdx, bool)>) {
+        let scope = self.current_mut();
+        let previous = scope.define_value(name, idx, style);
+        (
+            scope
+                .stat
+                .0
+                .get_hashed(name)
+                .map(StaticInfo::as_name_write_info),
+            previous,
+        )
     }
 
     /// The module that a name absent from lexical scope implicitly imports, if any.

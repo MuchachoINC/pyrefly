@@ -3858,14 +3858,6 @@ impl<'a> BindingsBuilder<'a> {
         {
             self.parameter_definitions.insert(idx);
         }
-        // Suppress the ALL_CAPS check when a more specific check already reported
-        // on this reassignment, to avoid emitting two overlapping errors. Both
-        // checks are always run so their own diagnostics are unaffected.
-        let type_alias_reported = self.check_for_type_alias_redefinition(name, idx);
-        let imported_final_reported = self.check_for_imported_final_reassignment(name, idx);
-        if !type_alias_reported && !imported_final_reported {
-            self.check_for_all_caps_final_reassignment(name, idx);
-        }
         if let Some(suite) = self.environment_suite {
             self.environment_definitions.insert(idx, suite);
         }
@@ -3885,23 +3877,33 @@ impl<'a> BindingsBuilder<'a> {
         if self.scopes.in_class_body() {
             self.scopes.raise_point(Op::ClassNamespaceStore);
         }
-        let name = Hashed::new(name);
-        let write_info = self
-            .scopes
-            .define_in_current_flow(name, idx, style)
-            .unwrap_or_else(|| {
-                panic!(
-                    "Name `{name}` not found in static scope of module `{}`.",
-                    self.module_info.name(),
-                )
-            });
+        let hashed = Hashed::new(name);
+        let (write_info, previous) = self.scopes.define_in_current_flow(hashed, idx, style);
+        // Both checks inspect the same previous value. A loop head has no binding
+        // until the loop ends, but still counts for the all-caps rule.
+        if let Some((previous, assigned)) = previous {
+            let mut reported = false;
+            if let FlowIdx::Key(previous) = previous {
+                let binding = self.idx_to_binding(previous);
+                reported = self.check_for_type_alias_redefinition(name, idx, binding);
+                reported |= self.check_for_imported_final_reassignment(name, idx, binding);
+            }
+            if assigned && !reported {
+                self.check_for_all_caps_final_reassignment(name, idx);
+            }
+        }
+        let write_info = write_info.unwrap_or_else(|| {
+            panic!(
+                "Name `{name}` not found in static scope of module `{}`.",
+                self.module_info.name(),
+            )
+        });
         // A `global` declaration binds the name to the module's value of it, which is not a value
         // that the declaring body gives the name.
         if let Some(range) = write_info.anywhere_range
             && !matches!(self.idx_to_key(idx), Key::MutableCapture(_))
         {
-            self.table
-                .record_bind_in_anywhere(name.into_key().clone(), range, idx);
+            self.table.record_bind_in_anywhere(name.clone(), range, idx);
         }
         write_info.annotation
     }
@@ -3924,13 +3926,14 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Returns `true` if an error was reported for this reassignment.
-    fn check_for_type_alias_redefinition(&self, name: &Name, idx: Idx<Key>) -> bool {
-        // A loop-head phi has no binding until its loop ends.
-        let Some(FlowIdx::Key(prev_idx)) = self.scopes.current_flow_idx(name) else {
-            return false;
-        };
+    fn check_for_type_alias_redefinition(
+        &self,
+        name: &Name,
+        idx: Idx<Key>,
+        previous: Option<&Binding>,
+    ) -> bool {
         if matches!(
-            self.idx_to_binding(prev_idx),
+            previous,
             Some(Binding::TypeAlias(..) | Binding::TypeAliasRef(..))
         ) {
             self.error(
@@ -3955,12 +3958,13 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Returns `true` if an error was reported for this reassignment.
-    fn check_for_imported_final_reassignment(&self, name: &Name, idx: Idx<Key>) -> bool {
-        let prev_idx = self.scopes.current_flow_idx(name);
-        // A loop-head phi has no binding until its loop ends.
-        if let Some(FlowIdx::Key(prev_idx)) = prev_idx
-            && let Some(Binding::Import(prev)) = self.idx_to_binding(prev_idx)
-        {
+    fn check_for_imported_final_reassignment(
+        &self,
+        name: &Name,
+        idx: Idx<Key>,
+        previous: Option<&Binding>,
+    ) -> bool {
+        if let Some(Binding::Import(prev)) = previous {
             // Fast path: exact duplicate import needs no cross-module lookup.
             // This avoids forcing `Step::Exports` for repeated `from X import Y`
             // blocks common in `if TYPE_CHECKING:` and method-local imports.
@@ -4019,20 +4023,6 @@ impl<'a> BindingsBuilder<'a> {
             )
         {
             return;
-        }
-        // A prior *initialized* value must already exist for this to be a
-        // reassignment. This runs before `define_in_current_flow`, so
-        // `current_flow_style` reflects the entry from before this binding. A
-        // bare annotation (`FOO: int`) leaves an uninitialized entry whose first
-        // real assignment is not a reassignment.
-        match self.scopes.current_flow_style(name) {
-            None
-            | Some(
-                FlowStyle::Uninitialized
-                | FlowStyle::PossiblyUninitialized
-                | FlowStyle::MaybeInitialized(_),
-            ) => return,
-            Some(_) => {}
         }
         self.error(
             self.idx_to_key(idx).range(),
