@@ -282,7 +282,7 @@ pub(crate) enum Exportable {
 /// Many names may map to the same TextRange (e.g. from foo import *).
 /// But no other static will point at the same TextRange.
 #[derive(Default, Clone, Debug)]
-struct Static(SmallMap<Name, StaticInfo>);
+struct Static(SmallMap<Name, StaticInfo>, u64);
 
 #[derive(Clone, Debug)]
 struct StaticInfo {
@@ -510,6 +510,14 @@ fn suggestion_keys(name: &Name) -> (u32, u32) {
 }
 
 impl Static {
+    /// A clear bit rules out the name before a lookup in a small scope.
+    fn get(&self, name: Hashed<&Name>) -> Option<&StaticInfo> {
+        if self.1 & 1u64.wrapping_shl(name.hash().get()) == 0 {
+            return None;
+        }
+        self.0.get_hashed(name)
+    }
+
     fn upsert(
         &mut self,
         name: Hashed<Name>,
@@ -524,9 +532,10 @@ impl Static {
         if name.key().is_empty() {
             return;
         }
-        let (char_len, char_mask) = suggestion_keys(name.key());
+        self.1 |= 1u64.wrapping_shl(name.hash().get());
         match self.0.entry_hashed(name) {
             Entry::Vacant(e) => {
+                let (char_len, char_mask) = suggestion_keys(e.key());
                 e.insert(StaticInfo {
                     range,
                     style,
@@ -3365,13 +3374,13 @@ impl Scopes {
     }
 
     /// True if the first non-class scope defining this name is the module scope.
-    pub(crate) fn is_defined_at_module_scope(&self, name: &Name) -> bool {
+    pub(crate) fn is_defined_at_module_scope(&self, name: Hashed<&Name>) -> bool {
         for node in self.scopes.iter().rev() {
             let scope = &node.scope;
             if matches!(scope.kind, ScopeKind::Class(_)) {
                 continue;
             }
-            if scope.stat.0.contains_key(name) {
+            if scope.stat.get(name).is_some() {
                 return matches!(scope.kind, ScopeKind::Module);
             }
         }
@@ -3438,11 +3447,15 @@ impl Scopes {
                 };
             }
             // Name is in stat but not flow — possibly uninitialized, don't propagate.
-            if scope.stat.0.get_hashed(name).is_some() {
+            if scope.stat.get(name).is_some() {
                 return OuterCaptureInfo::default();
             }
         }
         OuterCaptureInfo::default()
+    }
+
+    pub(crate) fn is_interface(&self) -> bool {
+        self.is_interface
     }
 
     pub(crate) fn in_module_scope(&self) -> bool {
@@ -4421,8 +4434,8 @@ impl Scopes {
     }
 
     /// Check if a name is declared as `Final` at module scope.
-    pub(crate) fn is_final_at_module_scope(&self, name: &Name) -> bool {
-        self.scopes.first().scope.final_names.contains(name)
+    pub(crate) fn is_final_at_module_scope(&self, name: Hashed<&Name>) -> bool {
+        self.scopes.first().scope.final_names.contains_hashed(name)
     }
 
     /// Check if a name is declared as `Final` in the current (innermost) scope.
@@ -5079,7 +5092,7 @@ impl Scopes {
                 // The enclosing scope's static table can lack the name, for example in a
                 // lambda (its static table holds only its parameters) or a parameter
                 // default. Then there is no write info.
-                let static_info = self.scopes[i].scope.stat.0.get_hashed(name)?;
+                let static_info = self.scopes[i].scope.stat.get(name)?;
                 return Some(static_info.as_name_write_info());
             }
         }
@@ -5519,7 +5532,7 @@ impl Scopes {
                 if is_class || matches!(scope.kind, ScopeKind::Comprehension) {
                     return None;
                 }
-                let static_info = scope.stat.0.get_hashed(hashed)?;
+                let static_info = scope.stat.get(hashed)?;
                 Some(
                     match scope.static_initialization(hashed, static_info, flow_barrier) {
                         InitializationStatus::Initialized => FlowStyle::Other,
@@ -5556,7 +5569,7 @@ impl Scopes {
             if depth > 0 && matches!(scope.kind, ScopeKind::Class(_)) {
                 continue;
             }
-            if let Some(info) = scope.stat.0.get_hashed(name)
+            if let Some(info) = scope.stat.get(name)
                 && info.implicit_import_module().is_none()
                 && (!global || matches!(scope.kind, ScopeKind::Module))
             {
@@ -5775,11 +5788,13 @@ impl Scopes {
 
     /// Check if a name is declared as `global` or `nonlocal` in the current scope.
     pub(crate) fn is_mutable_capture(&self, name: &Name) -> bool {
-        self.current()
-            .stat
-            .0
-            .get(name)
-            .is_some_and(|info| matches!(info.style, StaticStyle::MutableCapture(_)))
+        !self.current().captured_writes.is_empty()
+            && self
+                .current()
+                .stat
+                .0
+                .get(name)
+                .is_some_and(|info| matches!(info.style, StaticStyle::MutableCapture(_)))
     }
 
     pub(crate) fn register_import(&mut self, name: &Identifier) {
@@ -6861,13 +6876,8 @@ impl Scopes {
                 // class body has run, so it sees every name the body binds. In every other kind
                 // of scope, anything the Python compiler has identified as local shadows
                 // enclosing scopes, so we should prefer inner static lookups to outer flow lookups.
-                let static_info = scope.stat.0.get_hashed(name).filter(|static_info| {
-                    !is_class || (usage.is_postponed() && static_info.sites.binds_value())
-                });
-
-                let flow_info = scope.flow_info(name);
-                if let Some(flow_info) = &flow_info
-                    && flow_barrier < FlowBarrier::BlockFlow
+                if flow_barrier < FlowBarrier::BlockFlow
+                    && let Some(flow_info) = scope.flow_info(name)
                 {
                     let initialized = if flow_barrier == FlowBarrier::AllowFlowUnchecked
                         || scope
@@ -6912,7 +6922,6 @@ impl Scopes {
                 // A class body reads a name that it binds, but has not bound yet, from the module's
                 // globals and then the builtins (`LOAD_NAME`), never from an enclosing function.
                 if is_class
-                    && flow_info.is_none()
                     && !usage.is_postponed()
                     && !self.is_interface
                     && scope
@@ -6924,14 +6933,19 @@ impl Scopes {
                     module_only = true;
                     return None;
                 }
-                if let Some(static_info) = static_info {
+                if let Some(static_info) = scope.stat.get(name)
+                    && (!is_class || (usage.is_postponed() && static_info.sites.binds_value()))
+                {
                     // A walrus operator's target is added to the comprehension's
                     // static scope (via `add_lvalue_to_current_static`) before the
                     // walrus write adds it to flow. When reading the name before
                     // that write, skip this scope so visit_scopes continues to the
                     // enclosing scope — which correctly handles class-scope-skipping
                     // and flow barriers.
-                    if matches!(scope.kind, ScopeKind::Comprehension) && flow_info.is_none() {
+                    if matches!(scope.kind, ScopeKind::Comprehension)
+                        && (flow_barrier < FlowBarrier::BlockFlow
+                            || scope.flow_info(name).is_none())
+                    {
                         return None;
                     }
 

@@ -385,12 +385,7 @@ impl<'a> BindingsBuilder<'a> {
     /// Ensure the name in an `ExprName`. Note that unlike `ensure_expr`, it
     /// does not require a mutable ref.
     pub(crate) fn ensure_expr_name(&mut self, x: &ExprName, usage: &mut Usage) {
-        let name = Ast::expr_name_identifier(x.clone());
-        self.ensure_name(&name, usage)
-    }
-
-    fn ensure_name(&mut self, name: &Identifier, usage: &mut Usage) {
-        self.ensure_name_impl(name, usage, false)
+        self.ensure_name_impl(x, usage, false)
     }
 
     /// Given a name appearing in an expression, record a read of that name at the current
@@ -410,12 +405,12 @@ impl<'a> BindingsBuilder<'a> {
     ///   or `nonlocal` statement).
     fn ensure_name_impl(
         &mut self,
-        name: &Identifier,
+        name: &ExprName,
         usage: &mut Usage,
         is_runtime_evaluated_annotation: bool,
     ) {
-        let short_name = ShortIdentifier::new(name);
-        if name.is_empty() {
+        let short_name = ShortIdentifier::expr_name(name);
+        if name.id.is_empty() {
             // We only get empty identifiers if Ruff has done error correction,
             // so there must be a parse error.
             //
@@ -430,7 +425,8 @@ impl<'a> BindingsBuilder<'a> {
         if let Some(shape_var) = self.shape_var(&name.id) {
             return self.insert_read(short_name, Binding::Quantified(Box::new(shape_var)));
         }
-        let lookup_result = self.lookup_name_at(Hashed::new(&name.id), usage, Some(name.range));
+        let hashed = Hashed::new(&name.id);
+        let lookup_result = self.lookup_name_at(hashed, usage, Some(name.range));
         match lookup_result {
             NameLookupResult::Found {
                 idx: lookup_result_idx,
@@ -464,7 +460,7 @@ impl<'a> BindingsBuilder<'a> {
                 // Uninitialized local errors are only reported in usage contexts that check
                 // initialization, and never in stubs.
                 let checks_initialization =
-                    usage.checks_initialization() && !self.module_info.path().is_interface();
+                    usage.checks_initialization() && !self.scopes.is_interface();
                 let initialization = if checks_initialization {
                     match &is_initialized {
                         InitializationStatus::Initialized => ReadInitialization::Set,
@@ -504,9 +500,9 @@ impl<'a> BindingsBuilder<'a> {
                 // TODO: `global x` reads bypass this (they use Flow, not Anywhere).
 
                 let promote = self.scopes.in_function_scope()
-                    && (is_module_scope || self.scopes.is_defined_at_module_scope(&name.id))
+                    && (is_module_scope || self.scopes.is_defined_at_module_scope(hashed))
                     && !is_constant_name(&name.id)
-                    && !self.scopes.is_final_at_module_scope(&name.id);
+                    && !self.scopes.is_final_at_module_scope(hashed);
                 self.defer_bound_name(
                     short_name,
                     lookup_result_idx,
@@ -526,7 +522,7 @@ impl<'a> BindingsBuilder<'a> {
                         ErrorKind::UnimportedDirective,
                         format!(
                             "`{}` must be imported from `typing` for runtime usage",
-                            name
+                            name.id
                         ),
                     );
                     self.insert_read(short_name, Binding::Any(AnyStyle::Error))
@@ -538,7 +534,7 @@ impl<'a> BindingsBuilder<'a> {
                         short_name,
                         Binding::ClassBodyUnknownName(Box::new(ClassBodyUnknownName {
                             class_key: cls,
-                            name: name.clone(),
+                            name: Ast::expr_name_identifier(name.clone()),
                             suggestion,
                         })),
                     )
@@ -550,7 +546,7 @@ impl<'a> BindingsBuilder<'a> {
                     self.error_with_detail_from(
                         name.range,
                         ErrorKind::UnknownName,
-                        format!("Could not find name `{name}`"),
+                        format!("Could not find name `{}`", name.id),
                         || {
                             self.suggest_similar_name(&name.id)
                                 .map(|suggestion| format!("Did you mean `{suggestion}`?"))
@@ -1235,8 +1231,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.scopes.pop();
             }
             Expr::Name(x) => {
-                let name = Ast::expr_name_identifier(x.clone());
-                self.ensure_name(&name, usage);
+                self.ensure_expr_name(x, usage);
             }
             Expr::Yield(x) => {
                 self.record_yield(x.clone());
@@ -1407,8 +1402,7 @@ impl<'a> BindingsBuilder<'a> {
         }
         match x {
             Expr::Name(x) => {
-                let name = Ast::expr_name_identifier(x.clone());
-                self.ensure_name_impl(&name, usage, true);
+                self.ensure_name_impl(x, usage, true);
             }
             Expr::Subscript(ExprSubscript { value, .. })
                 if self.as_special_export(value) == Some(SpecialExport::Literal) =>
@@ -1528,7 +1522,7 @@ impl<'a> BindingsBuilder<'a> {
                     let read = self.operation_raise(&Expr::Name(base.clone()));
                     self.scopes.raise_point(Op::Expression(read));
                 }
-                self.ensure_name(&Ast::expr_name_identifier(base), &mut attr_value_usage);
+                self.ensure_expr_name(&base, &mut attr_value_usage);
             }
             Expr::BinOp(ExprBinOp {
                 left,
