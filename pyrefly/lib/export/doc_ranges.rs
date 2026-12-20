@@ -109,7 +109,8 @@ pub(crate) fn doc_ranges_from_parts(
         parameters
             .iter()
             .filter_map(|param| {
-                Some((param.name().id.clone(), annotated_doc(param.annotation()?)?))
+                let range = annotated_doc(param.annotation()?)?;
+                Some((param.name().id.clone(), range))
             })
             .collect(),
     )

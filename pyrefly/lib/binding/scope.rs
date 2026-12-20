@@ -50,8 +50,8 @@ use ruff_python_ast::StmtReturn;
 use ruff_python_ast::UnaryOp;
 use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::visitor::Visitor;
-use ruff_python_ast::visitor::walk_stmt;
+use ruff_python_ast::statement_visitor::StatementVisitor;
+use ruff_python_ast::statement_visitor::walk_stmt;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
@@ -127,6 +127,7 @@ use crate::export::definitions::DefinitionSites;
 use crate::export::definitions::DefinitionStyle;
 use crate::export::definitions::Definitions;
 use crate::export::definitions::MutableCaptureKind;
+use crate::export::exports::Exports;
 use crate::export::exports::LookupExport;
 use crate::export::special::SpecialExport;
 
@@ -569,7 +570,7 @@ impl Static {
     }
 
     /// Populate static definitions from a list of statements.
-    /// Returns the set of implicit captures (names read but not locally defined),
+    /// Returns the names read by a function body,
     /// the fallback builtins shadowed by module definitions, the set of all Final
     /// names, Final string values, and the last statement containing finally or a class scope.
     ///
@@ -581,11 +582,13 @@ impl Static {
         &mut self,
         x: &[Stmt],
         module_info: &Module,
-        top_level: bool,
+        exports: Option<&Exports>,
         lookup: &dyn LookupExport,
         sys_info: SysInfo,
         get_annotation_idx: &mut impl FnMut(ShortIdentifier) -> Idx<KeyAnnotation>,
         scopes: Option<&Scopes>,
+        is_interface: bool,
+        has_captured_writes: bool,
         unreachable_locals: Option<&mut Vec<(Name, TextRange, bool)>>,
     ) -> (
         SmallSet<Name>,
@@ -594,12 +597,15 @@ impl Static {
         SmallMap<Name, String>,
         Option<TextRange>,
     ) {
-        // Only a function body that runs has locals that only ruled-out code binds.
-        let mut d = if unreachable_locals.is_some() && !module_info.path().is_interface() {
+        let top_level = exports.is_some();
+        let d = if let Some(exports) = exports {
+            exports.definitions_for_binding()
+        } else if unreachable_locals.is_some() {
             Definitions::new_function_body(
                 x,
                 module_info.name(),
                 module_info.path().is_init(),
+                !is_interface,
                 sys_info,
             )
         } else {
@@ -607,15 +613,11 @@ impl Static {
                 x,
                 module_info.name(),
                 module_info.path().is_init(),
-                top_level,
+                false,
                 sys_info,
             )
         };
-        if top_level {
-            d.inject_implicit_globals();
-        }
-
-        let mut implicit_captures = d.implicit_captures();
+        let mut reads = d.name_reads;
         let mut shadowed_implicit_builtins = SmallMap::new();
 
         let mut all_wildcards = Vec::with_capacity(d.import_all.len());
@@ -625,17 +627,26 @@ impl Static {
             }
         }
 
-        // Try and avoid rehashing while we insert, with a little bit of spare space
+        // Parameters are already in the table. Most function scopes add few or no names.
         let capacity_guess =
             d.definitions.len() + all_wildcards.iter().map(|x| x.2.len()).sum::<usize>();
-        self.0.reserve(((capacity_guess * 5) / 4) + 25);
+        self.0.reserve(capacity_guess);
+
+        // Check every module definition against the same builtin sets. Fetch them once,
+        // in precedence order, rather than looking up two modules for every name.
+        let builtins = top_level.then(|| {
+            fallback_builtin_modules(module_info.name())
+                .filter_map(|m| lookup.get_wildcard(m).map(|names| (m, names)))
+                .collect::<Vec<_>>()
+        });
 
         for (name, definition) in d.definitions.into_iter_hashed() {
-            if top_level
-                && let Some(module) =
-                    builtin_module_for_name(lookup, module_info.name(), name.key())
+            if let Some(builtins) = &builtins
+                && let Some((module, _)) = builtins
+                    .iter()
+                    .find(|(_, names)| names.contains_hashed(name.as_ref()))
             {
-                shadowed_implicit_builtins.insert(name.key().clone(), module);
+                shadowed_implicit_builtins.insert(name.key().clone(), *module);
             }
             // Note that this really is an upsert: there might already be a parameter of the
             // same name in this scope.
@@ -659,14 +670,17 @@ impl Static {
         {
             // A nested function that declares the name `nonlocal` and binds it may give it a
             // value.
-            let nonlocal_names = nested_nonlocal_writes(x, module_info, sys_info);
+            let nonlocal_names = if has_captured_writes {
+                nested_nonlocal_writes(x, module_info, sys_info)
+            } else {
+                SmallSet::new()
+            };
             for (name, range) in ruled_out.unreachable_names {
                 let name = Hashed::new(name);
                 // A parameter or a reachable definition already makes the name local.
                 if self.0.get_hashed(name.as_ref()).is_some() {
                     continue;
                 }
-                implicit_captures.shift_remove(name.key());
                 let never_bound = !nonlocal_names.contains(name.key());
                 unreachable_locals.push((name.key().clone(), range, never_bound));
                 self.upsert(
@@ -698,7 +712,7 @@ impl Static {
                 )
             }
         }
-        if top_level {
+        if top_level && has_captured_writes {
             for (name, (range, one_body)) in Definitions::nested_globals(
                 x,
                 module_info.name(),
@@ -726,8 +740,11 @@ impl Static {
             .into_iter()
             .filter_map(|(name, final_name)| final_name.string_value.map(|v| (name, v)))
             .collect();
+        // The completed static scope contains the parameters as well as every
+        // definition, including locals that only unreachable statements bind.
+        reads.retain(|name| !name.is_empty() && !self.0.contains_key(name));
         (
-            implicit_captures,
+            reads,
             shadowed_implicit_builtins,
             final_names,
             final_string_values,
@@ -763,7 +780,7 @@ fn nested_nonlocal_writes(
     struct ScopeFinder<'a> {
         scopes: Vec<(&'a [Stmt], Option<&'a Parameters>)>,
     }
-    impl<'a> Visitor<'a> for ScopeFinder<'a> {
+    impl<'a> StatementVisitor<'a> for ScopeFinder<'a> {
         fn visit_stmt(&mut self, stmt: &'a Stmt) {
             match stmt {
                 Stmt::FunctionDef(x) => self.scopes.push((&x.body, Some(&x.parameters))),
@@ -771,9 +788,6 @@ fn nested_nonlocal_writes(
                 _ => walk_stmt(self, stmt),
             }
         }
-
-        // Only a statement declares a name `nonlocal`.
-        fn visit_expr(&mut self, _: &'a Expr) {}
     }
     let mut finder = ScopeFinder::default();
     finder.visit_body(body);
@@ -790,6 +804,7 @@ fn nested_nonlocal_writes(
                 scope_body,
                 module_info.name(),
                 module_info.path().is_init(),
+                true,
                 sys_info,
             )
         } else {
@@ -2604,7 +2619,7 @@ impl<'a, I: Iterator<Item = (usize, &'a Scope)>> Iterator for ScopeViews<I> {
 /// Collect names exposed to writes by global or nonlocal declarations, including nested scopes.
 fn captured_writes(body: &[Stmt]) -> SmallSet<Name> {
     struct CapturedWrites(SmallSet<Name>);
-    impl<'a> Visitor<'a> for CapturedWrites {
+    impl<'a> StatementVisitor<'a> for CapturedWrites {
         fn visit_stmt(&mut self, stmt: &'a Stmt) {
             match stmt {
                 Stmt::Global(x) => self.0.extend(x.names.iter().map(|name| name.id.clone())),
@@ -2612,7 +2627,6 @@ fn captured_writes(body: &[Stmt]) -> SmallSet<Name> {
                 _ => walk_stmt(self, stmt),
             }
         }
-        fn visit_expr(&mut self, _: &'a Expr) {}
     }
     let mut visitor = CapturedWrites(SmallSet::new());
     visitor.visit_body(body);
@@ -2683,10 +2697,6 @@ pub(crate) struct Scope {
     /// The `try` statements we're in whose blocks see the states where they may raise, innermost
     /// last. Resets in a new scope.
     raise_regions: Vec<RaiseRegion>,
-    /// Names that are read but not locally defined in this scope — implicit captures
-    /// from enclosing scopes. Populated during `init_current_static` from the
-    /// `Definitions` phase. Used to seed flow entries for captured variables.
-    implicit_captures: SmallSet<Name>,
     /// Names exposed to writes through `global` or `nonlocal` declarations in this body.
     /// This includes nested scopes, even when their definitions occur after a guard.
     captured_writes: SmallSet<Name>,
@@ -2773,7 +2783,6 @@ impl Scope {
             try_fallbacks: Vec::new(),
             finally_exits: Vec::new(),
             raise_regions: Vec::new(),
-            implicit_captures: SmallSet::new(),
             captured_writes: SmallSet::new(),
             shadowed_implicit_builtins: SmallMap::new(),
             final_names: SmallSet::new(),
@@ -3353,19 +3362,6 @@ impl Scopes {
             true_path: without(bound.true_path),
             false_path: without(bound.false_path),
         }
-    }
-
-    /// Returns names that are implicit captures in the current scope:
-    /// read in the body but not locally defined (not in static definitions).
-    /// Parameters are excluded because they are in static definitions.
-    pub(crate) fn implicit_capture_names(&self) -> SmallSet<Name> {
-        let scope = self.current();
-        scope
-            .implicit_captures
-            .iter()
-            .filter(|name| scope.stat.0.get_hashed(Hashed::new(*name)).is_none())
-            .cloned()
-            .collect()
     }
 
     /// True if the first non-class scope defining this name is the module scope.
@@ -4350,12 +4346,19 @@ impl Scopes {
         &mut self,
         x: &[Stmt],
         module_info: &Module,
-        top_level: bool,
+        exports: Option<&Exports>,
         lookup: &dyn LookupExport,
         sys_info: SysInfo,
         get_annotation_idx: &mut impl FnMut(ShortIdentifier) -> Idx<KeyAnnotation>,
-    ) -> Vec<(Name, TextRange)> {
+    ) -> (Vec<(Name, TextRange)>, SmallSet<Name>) {
         let mut unreachable_locals = Vec::new();
+        // The module scan includes all nested scopes. If it found no declarations,
+        // neither can the scan of any particular body.
+        if exports.is_some() || !self.scopes.first().scope.captured_writes.is_empty() {
+            self.current_mut().captured_writes = captured_writes(x);
+        }
+        let has_captured_writes = !self.current().captured_writes.is_empty();
+        let is_interface = self.is_interface;
         let mut initialize = |scope: &mut Scope, myself: Option<&Self>| {
             let is_function = matches!(scope.kind, ScopeKind::Function(_) | ScopeKind::Method(_));
             let (
@@ -4367,11 +4370,13 @@ impl Scopes {
             ) = scope.stat.stmts(
                 x,
                 module_info,
-                top_level,
+                exports,
                 lookup,
                 sys_info,
                 get_annotation_idx,
                 myself,
+                is_interface,
+                has_captured_writes,
                 is_function.then_some(&mut unreachable_locals),
             );
             let unbound_locals: SmallSet<Name> = unreachable_locals
@@ -4380,36 +4385,39 @@ impl Scopes {
                 .map(|(name, _, _)| name.clone())
                 .collect();
             scope.unbound_locals = (!unbound_locals.is_empty()).then(|| Box::new(unbound_locals));
-            scope.implicit_captures = implicit_captures;
-            scope.captured_writes = captured_writes(x);
             scope.shadowed_implicit_builtins = shadowed_implicit_builtins;
             scope.final_names = final_names;
             scope.final_string_values = final_string_values;
             scope.relations_start =
                 last_finally_or_class.map_or(TextSize::new(0), |range| range.end());
             // Presize the flow, as its likely to need as much space as static.
-            scope.flow.reserve(scope.stat.0.len());
+            scope
+                .flow
+                .reserve_for_scope(scope.stat.0.len() + implicit_captures.len());
+            implicit_captures
         };
-        if top_level {
-            // In the top-level scope, `global` does nothing and `nonlocal` always fails, so we can
-            // pass `None` to `initialize`
-            let current = self.current_mut();
-            initialize(current, None);
+        let captures = if exports.is_some() || !has_captured_writes {
+            // Only a `global` or `nonlocal` declaration needs the enclosing scopes.
+            // At module level `global` does nothing and `nonlocal` always fails.
+            initialize(self.current_mut(), None)
         } else {
-            // If we are in any other scope, we want to pass `self` to `initialize`. To satisfy
-            // the borrow checker, we pop the current scope first and then push it back after.
-            // The scope is not finished, so it bypasses `pop`, which records it in the scope tree.
+            // Pop only when we need to search the enclosing scopes. The scope is
+            // not finished, so bypass `pop`, which records it in the scope tree.
             let mut current = self
                 .scopes
                 .pop()
                 .expect("a non-top-level scope has an enclosing scope");
-            initialize(&mut current.scope, Some(self));
+            let captures = initialize(&mut current.scope, Some(self));
             self.scopes.push(current);
-        }
-        unreachable_locals
-            .into_iter()
-            .map(|(name, range, _)| (name, range))
-            .collect()
+            captures
+        };
+        (
+            unreachable_locals
+                .into_iter()
+                .map(|(name, range, _)| (name, range))
+                .collect(),
+            captures,
+        )
     }
 
     /// Check if a name is declared as `Final` at module scope.
@@ -6806,8 +6814,29 @@ impl Scopes {
         usage: &Usage,
         lookup: &dyn LookupExport,
         current_module: ModuleName,
-        mut module_only: bool,
+        module_only: bool,
     ) -> NameReadInfo {
+        self.lexical_read_from(name, usage, module_only)
+            .unwrap_or_else(|| {
+                match self.implicit_module_for_name(lookup, current_module, name.key()) {
+                    Some(module) => NameReadInfo::ImplicitImport { module },
+                    None => NameReadInfo::NotFound,
+                }
+            })
+    }
+
+    /// A capture is seeded only for an existing lexical entry. Unmaterialized
+    /// builtins are resolved at the actual read, not during capture discovery.
+    pub(crate) fn lexical_read(&self, name: Hashed<&Name>, usage: &Usage) -> Option<NameReadInfo> {
+        self.lexical_read_from(name, usage, false)
+    }
+
+    fn lexical_read_from(
+        &self,
+        name: Hashed<&Name>,
+        usage: &Usage,
+        mut module_only: bool,
+    ) -> Option<NameReadInfo> {
         self.visit_scopes(
             |ScopeView {
                  lookup_depth: _,
@@ -6918,12 +6947,6 @@ impl Scopes {
                 None
             },
         )
-        .unwrap_or_else(|| {
-            match self.implicit_module_for_name(lookup, current_module, name.key()) {
-                Some(module) => NameReadInfo::ImplicitImport { module },
-                None => NameReadInfo::NotFound,
-            }
-        })
     }
 
     /// Look up a name for a mutable capture during initialization of static scope.

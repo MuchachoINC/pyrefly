@@ -1537,7 +1537,7 @@ impl Bindings {
             in_unreachable_suite: false,
             pending_gate: None,
         };
-        builder.init_static_scope(&x.body, true);
+        builder.init_static_scope(&x.body, Some(exports));
         if module_info.key().overlay().is_some() {
             builder.bind_overlay_imports(exports);
         }
@@ -2376,11 +2376,11 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    pub(crate) fn init_static_scope(&mut self, x: &[Stmt], top_level: bool) {
-        let unreachable_locals = self.scopes.init_current_static(
+    pub(crate) fn init_static_scope(&mut self, x: &[Stmt], exports: Option<&Exports>) {
+        let (unreachable_locals, captures) = self.scopes.init_current_static(
             x,
             &self.module_info,
-            top_level,
+            exports,
             self.lookup,
             self.sys_info,
             &mut |x| {
@@ -2401,6 +2401,9 @@ impl<'a> BindingsBuilder<'a> {
                 Key::Definition(ShortIdentifier::new(&identifier)),
                 Binding::Any(AnyStyle::Implicit),
             );
+        }
+        if !captures.is_empty() {
+            self.seed_captured_variables(captures);
         }
     }
 
@@ -2951,27 +2954,27 @@ impl<'a> BindingsBuilder<'a> {
     /// variable and the variable is not reassigned after this function
     /// definition, we seed the nested scope from that value. If the outer scope
     /// also has an active type-guard narrow, we layer that narrow on top.
-    pub(crate) fn seed_captured_variables(&mut self) {
-        let captures = self.scopes.implicit_capture_names();
+    fn seed_captured_variables(&mut self, captures: SmallSet<Name>) {
         let inner_fn_range = self.scopes.current_scope_range();
-        for name in captures.into_iter() {
-            let hashed_name = Hashed::new(&name);
-            let name_read_info = self.look_up_name_for_read(hashed_name, &Usage::Inspection);
+        for name in captures.into_iter_hashed() {
+            let hashed_name = name.as_ref();
+            let name = name.key();
+            let name_read_info = self.scopes.lexical_read(hashed_name, &Usage::Inspection);
             // We only seed captures that resolve to an enclosing static entry (`Anywhere`), which
             // includes already-materialized builtins. A not-yet-materialized builtin
             // (`ImplicitImport`), a flow value, or a missing name are resolved when the inner
             // function actually reads the name, so there is nothing to seed here.
             // A capture of a local that never has a value is not seeded, so a read reports it.
-            if let NameReadInfo::Anywhere {
+            if let Some(NameReadInfo::Anywhere {
                 key,
                 implicit_import_module,
                 initialized: InitializationStatus::Initialized,
                 ..
-            } = name_read_info
+            }) = name_read_info
             {
                 let capture_info = self.scopes.outer_capture_info(hashed_name, inner_fn_range);
                 let idx = match capture_info.value_idx {
-                    Some(idx) => self.flow_idx_key(&name, idx),
+                    Some(idx) => self.flow_idx_key(name, idx),
                     None => {
                         // A name defined more than once, or a parameter (or other value) the
                         // enclosing scope reassigns after this function, is captured with the
@@ -2983,14 +2986,14 @@ impl<'a> BindingsBuilder<'a> {
                                     && matches!(key, Key::Definition(_))));
                         let idx = self.idx_for_promise(key);
                         if let Some(module) = implicit_import_module {
-                            self.insert_implicit_import_binding(idx, module, &name);
+                            self.insert_implicit_import_binding(idx, module, name);
                         }
                         // A builtin that the module's definitions shadow is not a value the
                         // module gives the name.
                         let seen = capture_info
                             .def_value
                             .filter(|_| deferred)
-                            .map(|value| self.flow_idx_key(&name, value))
+                            .map(|value| self.flow_idx_key(name, value))
                             .filter(|value| {
                                 !matches!(self.idx_to_key(*value), Key::Import(import) if import.1 == TextRange::default())
                             });
@@ -3024,13 +3027,13 @@ impl<'a> BindingsBuilder<'a> {
                     .map(|module| FlowStyle::Import(module, name.clone()))
                     .or_else(|| {
                         self.scopes
-                            .flow_style_for_name(&name)
+                            .flow_style_for_name(name)
                             .map(FlowStyle::assume_initialized)
                     })
                     .unwrap_or(FlowStyle::Other);
                 self.scopes.define_in_current_flow(hashed_name, idx, style);
                 if let Some(narrow_idx) = capture_info.narrow_idx
-                    && let narrow_idx = self.flow_idx_key(&name, narrow_idx)
+                    && let narrow_idx = self.flow_idx_key(name, narrow_idx)
                     && self.narrows_by_type_guards(narrow_idx)
                 {
                     self.narrow_in_current_flow(hashed_name, narrow_idx);

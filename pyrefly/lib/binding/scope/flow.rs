@@ -198,6 +198,9 @@ pub(super) struct Delta {
 #[derive(Debug, Clone, Default)]
 pub(super) struct ScopeFlow {
     names: SmallSet<Name>,
+    /// One bit per hash bucket. A clear bit rules out the name without probing
+    /// the set. Names keep their ids even when a write is rolled back.
+    name_bits: u64,
     slots: Vec<Slot>,
     log: Vec<Undo>,
     /// The number of writes so far. Stamps and marks are times.
@@ -218,12 +221,17 @@ pub(super) struct ScopeFlow {
 }
 
 impl ScopeFlow {
-    pub(super) fn reserve(&mut self, additional: usize) {
+    pub(super) fn reserve_for_scope(&mut self, names: usize) {
+        let additional = names.saturating_sub(self.slots.len());
         self.names.reserve(additional);
         self.slots.reserve(additional);
     }
 
+    #[inline]
     pub(super) fn id(&self, name: Hashed<&Name>) -> Option<NameId> {
+        if self.name_bits & 1u64.wrapping_shl(name.hash().get()) == 0 {
+            return None;
+        }
         self.names
             .get_index_of_hashed(name)
             .map(|i| NameId(i as u32))
@@ -234,6 +242,7 @@ impl ScopeFlow {
         if let Some(id) = self.id(name) {
             return id;
         }
+        self.name_bits |= 1u64.wrapping_shl(name.hash().get());
         self.names.insert_hashed_unique_unchecked(name.cloned());
         self.slots.push(Slot::default());
         NameId((self.names.len() - 1) as u32)

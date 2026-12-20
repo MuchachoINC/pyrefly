@@ -261,6 +261,18 @@ impl Exports {
         }
     }
 
+    /// The module scope has already been walked, including its implicit globals. The
+    /// binder consumes these tables but needs none of the export-only metadata.
+    pub(crate) fn definitions_for_binding(&self) -> Definitions {
+        Definitions {
+            definitions: self.definitions.definitions.clone(),
+            import_all: self.definitions.import_all.clone(),
+            final_names: self.definitions.final_names.clone(),
+            last_finally_or_class: self.definitions.last_finally_or_class,
+            ..Definitions::default()
+        }
+    }
+
     /// For a partial shape-stub file, the module beneath it.
     pub(crate) fn upstream(&self) -> Option<ModuleName> {
         self.upstream

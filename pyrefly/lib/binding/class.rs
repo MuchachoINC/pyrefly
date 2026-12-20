@@ -512,7 +512,7 @@ impl<'a> BindingsBuilder<'a> {
         }
         self.record_body_scope(&body, Some(class_indices.class_idx), legacy_tparams);
         let django_queryset_only = collect_django_queryset_only(&body);
-        self.init_static_scope(&body, false);
+        self.init_static_scope(&body, None);
         self.stmts(
             body,
             &NestingContext::class(

@@ -33,7 +33,7 @@ a: Solutions
 b: Answers
 c: Exports
 
-(32 builtin demands hidden)
+(6 builtin demands hidden)
 a -> b::Load(module_exists)
 a -> b::Exports(export_exists)
 a -> b::Exports(is_implicit_reexport)

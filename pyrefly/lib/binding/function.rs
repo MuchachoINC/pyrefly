@@ -969,8 +969,7 @@ impl<'a> BindingsBuilder<'a> {
             override_func,
             false,
         );
-        self.init_static_scope(&body, false);
-        self.seed_captured_variables();
+        self.init_static_scope(&body, None);
         if class_key.is_some() && !self.scopes.current_static_contains(&dunder::CLASS) {
             let class_object_idx = self.scopes.enclosing_class_object_idx().unwrap();
             self.bind_dunder_class(range, Some(class_object_idx));
