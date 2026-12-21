@@ -1267,3 +1267,121 @@ print(xs)
 "#,
     );
 }
+
+// `import a.b` binds `a` to the module that `import a` bound it to, which also has the submodules
+// that the earlier import gave it, so both imports reach a read of `a` after them, the nearer first.
+#[test]
+fn test_import_of_a_submodule() {
+    assert_use_def(
+        r#"
+import a
+import a.b
+print(a)
+import a.c
+a.c.f()
+"#,
+        r#"
+4:7 a: import 2:8, import 3:8
+6:1 a: import 2:8, import 3:8, import 5:8
+"#,
+    );
+}
+
+// The same through a module alias, and through an `import ... as` after a plain import.
+#[test]
+fn test_import_of_a_submodule_with_an_alias() {
+    assert_use_def(
+        r#"
+import a as b
+import a.c
+print(b)
+import a.d
+import a as e
+print(e)
+"#,
+        r#"
+4:7 b: import 2:13, import 3:8
+7:7 e: import 3:8, import 5:8, import 6:13
+"#,
+    );
+}
+
+// A name that was not an import has no earlier import for `import a.b` to extend.
+#[test]
+fn test_import_of_a_submodule_after_an_assignment() {
+    assert_use_def(
+        r#"
+a = 1
+import a.b
+print(a)
+"#,
+        r#"
+4:7 a: import 3:8
+"#,
+    );
+}
+
+// The earlier import of a module can be a join: of the imports of the same submodule on the
+// branches of an `if`, or of the import entering a loop and the one in the loop. Imports of other
+// submodules on the branches join as no import, which `import p.s` cannot extend.
+#[test]
+fn test_import_of_a_submodule_after_a_join() {
+    assert_use_def(
+        r#"
+if c:
+    import a.b
+else:
+    import a.b
+import a.d
+print(a)
+if c:
+    import p.q
+else:
+    import p.r
+import p.s
+print(p)
+import x.y
+for v in vs:
+    import x.z
+print(x)
+"#,
+        r#"
+2:4 c: no definition
+7:7 a: import 3:12, import 5:12, import 6:8
+8:4 c: no definition
+13:7 p: import 12:8
+15:10 vs: no definition
+17:7 x: import 14:8, import 16:12
+"#,
+    );
+}
+
+// `import a as t` after `import a` binds `t` to the module, which has the submodules that the
+// imports of `a` loaded. A plain `import a` loads none, so only the imports of submodules reach `t`,
+// through a plain import too, while an import of the same name reaches a read of it.
+#[test]
+fn test_import_under_another_name() {
+    assert_use_def(
+        r#"
+import a
+import a as t
+t.f()
+import b.c
+import b as x
+x.c.f()
+import d.e
+import d
+import d as y
+y.e
+import os
+import os
+os.getcwd()
+"#,
+        r#"
+4:1 t: import 3:13
+7:1 x: import 5:8, import 6:13
+11:1 y: import 8:8, import 10:13
+14:1 os: import 12:8, import 13:8
+"#,
+    );
+}

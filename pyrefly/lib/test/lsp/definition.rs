@@ -245,6 +245,46 @@ class Foo:
     );
 }
 
+// A read after a loop whose body imports a submodule of a module goes to the module, with or
+// without an import of it before the loop.
+#[test]
+fn goto_def_module_imported_in_a_loop() {
+    for code in [
+        "import foo\nfor _ in []:\n    import foo.bar\nfoo\n# ^\n",
+        "for _ in []:\n    import foo.bar\nfoo\n# ^\n",
+    ] {
+        let report = get_batched_lsp_operations_report_allow_error(
+            &[("main", code), ("foo", "x = 1\n"), ("foo.bar", "x = 1\n")],
+            get_test_report,
+        );
+        assert!(
+            report.contains("Definition Result:\n1 | x = 1\n    ^"),
+            "{report}"
+        );
+    }
+}
+
+// An import under another name after imports of the module goes to the module, whichever earlier
+// imports reach the read.
+#[test]
+fn goto_def_module_imported_under_another_name() {
+    let code = r#"
+import foo.bar
+import foo
+import foo as baz
+baz.bar
+# ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[("main", code), ("foo", "x = 1\n"), ("foo.bar", "x = 1\n")],
+        get_test_report,
+    );
+    assert!(
+        report.contains("Definition Result:\n1 | x = 1\n    ^"),
+        "{report}"
+    );
+}
+
 // A read after many narrows of a name, each by an `if` statement, goes to the name's definition,
 // however long the chain of narrows is.
 #[test]

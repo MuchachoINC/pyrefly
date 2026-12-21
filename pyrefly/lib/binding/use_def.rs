@@ -84,6 +84,12 @@ enum Step<'a> {
     ClassFallback(&'a ClassFallback),
     /// The key is a definition, or a value computed in place of one.
     End,
+    /// The key is a definition, an import, whose module also has the submodules that this other
+    /// key, an earlier import of it under the same name, gives it.
+    EndThen(Idx<Key>),
+    /// The key is a definition, an import under another name, whose module also has the submodules
+    /// that the imports from this other key back load (see `Bindings::submodule_imports`).
+    EndThenSubmodules(Idx<Key>),
 }
 
 impl Step<'_> {
@@ -93,7 +99,11 @@ impl Step<'_> {
         match self {
             Step::Next(_) => None,
             Step::End => Some(ChainEnd::End(key)),
-            Step::Join(_) | Step::LoopJoin(_) | Step::ClassFallback(_) => Some(ChainEnd::Join(key)),
+            Step::Join(_)
+            | Step::LoopJoin(_)
+            | Step::ClassFallback(_)
+            | Step::EndThen(_)
+            | Step::EndThenSubmodules(_) => Some(ChainEnd::Fork(key)),
         }
     }
 }
@@ -101,8 +111,9 @@ impl Step<'_> {
 /// Where a chain of single steps ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChainEnd {
-    /// At a join, from which a walk goes on to the join's branches.
-    Join(Idx<Key>),
+    /// At a key from which a walk goes on to more than one key: a join, to its branches, or an
+    /// import that ends the walk and goes on to an earlier import too.
+    Fork(Idx<Key>),
     /// At a key that ends a walk.
     End(Idx<Key>),
 }
@@ -208,6 +219,22 @@ impl Bindings {
             {
                 Step::Next(definition)
             }
+            // An import binds the name to a module, which also has the submodules of the module that
+            // an earlier import of it bound the name to: `import a.b` after `import a`, and a module
+            // alias that `import a.b` makes of an earlier `import a as c`. The import is a
+            // definition, and the earlier import's definitions reach the name through it.
+            Binding::Module(module)
+                if let Some(earlier) = module.2
+                    && !matches!(key, Key::Definition(_)) =>
+            {
+                Step::EndThen(earlier)
+            }
+            // `import a as c` after an import of `a` binds `c` to that module, which has the
+            // submodules that the imports of `a` loaded: those imports reach `c` too, and an
+            // import of `a` alone does not.
+            Binding::Module(module) if let Some(earlier) = module.2 => {
+                Step::EndThenSubmodules(earlier)
+            }
             // Any other binding ends the walk. Where the walk starts at the value of a name, that
             // is a definition, or the value computed in place of one for a name with no definition
             // (see `UseDefWalk::reaching_definitions`): the other bindings here are never the value
@@ -268,6 +295,45 @@ impl Bindings {
             | Binding::BranchEnd(..)
             | Binding::FunctoolsWrapperMutation(..) => Step::End,
         }
+    }
+
+    /// Calls `end` at each import that loads a submodule, such as `import a.b`, among `start` and
+    /// the earlier imports of the module that it links to, nearest first. A plain `import a` loads
+    /// none, and passes on to its own earlier import.
+    fn submodule_imports(
+        &self,
+        start: Idx<Key>,
+        end: &mut impl FnMut(Idx<Key>) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let mut pending = vec![start];
+        let mut seen = SmallSet::new();
+        while let Some(idx) = pending.pop() {
+            if !seen.insert(idx) {
+                continue;
+            }
+            match self.get(idx) {
+                Binding::Module(module) => {
+                    if module.0.as_str().contains('.') {
+                        end(idx)?;
+                    }
+                    pending.extend(module.2);
+                }
+                Binding::Phi(_, branches, _) => {
+                    pending.extend(branches.iter().rev().map(|branch| branch.value_key));
+                }
+                Binding::LoopPhi(phi) => {
+                    pending.extend(
+                        phi.branches
+                            .iter()
+                            .rev()
+                            .filter(|branch| **branch != phi.entering),
+                    );
+                    pending.push(phi.entering);
+                }
+                binding => pending.extend(binding.forward_target()),
+            }
+        }
+        ControlFlow::Continue(())
     }
 
     /// A listing of every name read of the module, in source order, with the definitions that
@@ -385,6 +451,11 @@ impl<'a> UseDefWalk<'a> {
     /// - a reference to a type alias, to the alias's definition, and a reference to a class in its
     ///   own decorators, to the class's definition.
     ///
+    /// An import whose module has the submodules that an earlier import of it gives it, as
+    /// `import a.b` after `import a` does, is a definition, and the walk also passes it to the
+    /// earlier import. An import under another name, as `import a as c` after imports of `a`, passes
+    /// only to those earlier imports that load a submodule.
+    ///
     /// Any other key ends the walk: a definition (a `del` of the name included), or, for a name
     /// with no definition (one found nowhere, or read in unreachable code), the value computed in
     /// place of one, for the read alone or for a `global` or `nonlocal` declaration of the name.
@@ -443,7 +514,8 @@ impl<'a> UseDefWalk<'a> {
     ///
     /// Ends are found nearest first: the first branch of a phi, and the value entering a loop,
     /// come before the others, so a caller that stops at the first end of a read in a loop gets
-    /// the value from before the loop.
+    /// the value from before the loop, and an import comes before the earlier import that it
+    /// extends.
     pub(crate) fn walk(
         &mut self,
         start: Idx<Key>,
@@ -495,6 +567,16 @@ impl<'a> UseDefWalk<'a> {
                     }
                 }
                 Step::End => end(current)?,
+                Step::EndThen(earlier) => {
+                    end(current)?;
+                    current = earlier;
+                    chain = 0;
+                    continue;
+                }
+                Step::EndThenSubmodules(earlier) => {
+                    end(current)?;
+                    bindings.submodule_imports(earlier, &mut end)?;
+                }
                 Step::Join(branches) => {
                     if self.seen.insert(current) {
                         // Popped in order, the first branch first.
@@ -564,7 +646,7 @@ impl<'a> UseDefWalk<'a> {
         };
         self.end_chain(chain_end);
         ControlFlow::Continue(match chain_end {
-            ChainEnd::Join(join) => Some(join),
+            ChainEnd::Fork(fork) => Some(fork),
             ChainEnd::End(definition) => {
                 end(definition)?;
                 None

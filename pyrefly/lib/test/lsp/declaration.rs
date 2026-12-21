@@ -14,6 +14,7 @@ use ruff_text_size::TextSize;
 use crate::state::state::State;
 use crate::test::util::code_frame_of_source_at_range;
 use crate::test::util::get_batched_lsp_operations_report;
+use crate::test::util::get_batched_lsp_operations_report_allow_error;
 
 fn get_declaration_report(state: &State, handle: &Handle, position: TextSize) -> String {
     let defs = state
@@ -199,5 +200,66 @@ Declaration Result:
 "#
         .trim(),
         report.trim()
+    );
+}
+
+// `import foo.bar` after `import foo` binds `foo` again, to the module of the first import, which is
+// where go-to-declaration goes from a read of `foo`.
+#[test]
+fn goto_declaration_module_imported_again_with_a_submodule() {
+    let code: &str = r#"
+import foo
+import foo.bar
+foo
+# ^
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("main", code), ("foo", "x = 1\n"), ("foo.bar", "x = 1\n")],
+        get_declaration_report,
+    );
+    assert!(
+        report.contains("Declaration Result:\n2 | import foo\n"),
+        "{report}"
+    );
+}
+
+// After a loop whose body imports a submodule of a module imported before the loop, a read of the
+// module goes to the import before the loop, which the value entering the loop is.
+#[test]
+fn goto_declaration_module_imported_again_in_a_loop() {
+    let code: &str = r#"
+import foo
+for _ in []:
+    import foo.bar
+foo
+# ^
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("main", code), ("foo", "x = 1\n"), ("foo.bar", "x = 1\n")],
+        get_declaration_report,
+    );
+    assert!(
+        report.contains("Declaration Result:\n2 | import foo\n"),
+        "{report}"
+    );
+}
+
+// With no import of the module before the loop, the import in the loop has no earlier import to
+// link to, and is the declaration (`foo` is unset where the loop does not run, an error).
+#[test]
+fn goto_declaration_module_imported_only_in_a_loop() {
+    let code: &str = r#"
+for _ in []:
+    import foo.bar
+foo
+# ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[("main", code), ("foo", "x = 1\n"), ("foo.bar", "x = 1\n")],
+        get_declaration_report,
+    );
+    assert!(
+        report.contains("Declaration Result:\n3 |     import foo.bar\n"),
+        "{report}"
     );
 }

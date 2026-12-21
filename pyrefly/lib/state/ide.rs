@@ -80,43 +80,64 @@ pub(crate) fn key_to_intermediate_definition(
 /// The definition in this module that IDE features take for the key `idx`: `idx` itself if it is a
 /// definition, an import or an implicit global, or else the nearest end that `walk` finds from it
 /// (see `UseDefWalk::walk`), if that is one. An implicit global, such as `__name__`, is
-/// synthesized, so it has no source range to go to. A module alias, the binding of `foo` that
-/// `import foo.bar` makes after an `import foo`, goes on to the import it extends.
+/// synthesized, so it has no source range to go to. An import that extends an earlier import of
+/// its module, such as `import foo.bar` after `import foo`, and a module alias, the binding of `f`
+/// that `import foo.bar` makes after `import foo as f`, go on to the first import of the module.
 pub(crate) fn find_definition_key_from<'a>(
     walk: &mut UseDefWalk<'a>,
     idx: Idx<Key>,
 ) -> Option<&'a Key> {
     let bindings = walk.bindings();
     let mut start = idx;
-    let mut aliases = SmallSet::new();
+    // The imports whose links lead on to the first import of their module, in the order reached.
+    let mut imports = SmallSet::new();
     loop {
         // Most keys that the IDE index looks up are definitions, which need no walk.
-        if let key @ (Key::Definition(..) | Key::Import(..) | Key::ImplicitGlobal(..)) =
-            bindings.idx_to_key(start)
-        {
-            return Some(key);
+        let found = match bindings.idx_to_key(start) {
+            Key::Definition(..)
+            | Key::Import(..)
+            | Key::ImplicitGlobal(..)
+            | Key::ModuleAlias(..) => Some(start),
+            _ => {
+                let mut nearest = None;
+                let _ = walk.walk(start, |end| {
+                    nearest = Some(end);
+                    ControlFlow::Break(())
+                });
+                nearest
+            }
+        };
+        if let Some(last) = imports.last() {
+            // A link is the value of the name before the import, which the binder links only when
+            // it is an import of the module or a join of such imports, and the walk takes the value
+            // entering a loop before those of its back edges. So a link leads to an earlier import,
+            // and the chain of imports ends. Should that break, the last import reached is the
+            // definition.
+            let earlier_import = found.filter(|found| {
+                !imports.contains(found) && matches!(bindings.get(*found), Binding::Module(_))
+            });
+            debug_assert!(
+                earlier_import.is_some(),
+                "a link to an earlier import leads elsewhere"
+            );
+            if earlier_import.is_none() {
+                return Some(bindings.idx_to_key(*last));
+            }
         }
-        let mut nearest = None;
-        let _ = walk.walk(start, |end| {
-            nearest = Some(end);
-            ControlFlow::Break(())
-        });
-        let end = nearest?;
-        let key = bindings.idx_to_key(end);
-        match (key, bindings.get(end)) {
+        let found = found?;
+        let key = bindings.idx_to_key(found);
+        match (key, bindings.get(found)) {
+            (Key::Import(..) | Key::ModuleAlias(..), Binding::Module(module))
+                if let Some(earlier) = module.2 =>
+            {
+                imports.insert(found);
+                start = earlier;
+            }
             (Key::Definition(..) | Key::Import(..) | Key::ImplicitGlobal(..), _)
             | (_, Binding::IterableValueComprehension(..) | Binding::IterableValueLoop(..)) => {
                 return Some(key);
             }
-            // A module alias's `prev` is the value of the name before the import, which, in a loop,
-            // can lead back to the alias itself: there is then no import that it extends.
-            (Key::ModuleAlias(..), Binding::Module(module))
-                if let Some(prev) = module.2
-                    && aliases.insert(end) =>
-            {
-                start = prev;
-            }
-            _ => return None,
+            _ => return imports.last().map(|last| bindings.idx_to_key(*last)),
         }
     }
 }
