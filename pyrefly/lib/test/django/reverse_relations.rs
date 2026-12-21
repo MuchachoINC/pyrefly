@@ -1123,6 +1123,48 @@ assert_type(author.fixed_items, RelatedManager[AbstractFixed])
 "#,
 );
 
+django_testcase!(
+    bug = "Conditional Meta options are ignored",
+    test_meta_default_related_name_conditional_options,
+    r#"
+from django.db import models
+from django.db.models.fields.related_descriptors import RelatedManager
+from typing import assert_type
+
+
+def special_edition() -> bool:
+    return True
+
+
+class Author(models.Model):
+    pass
+
+
+class Edition(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+
+    class Meta:
+        default_related_name = "editions"
+        if special_edition():
+            default_related_name = "special_editions"
+
+
+class Draft(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+
+    class Meta:
+        default_related_name = "drafts"
+        if special_edition():
+            abstract = True
+
+
+assert_type(Author().editions, RelatedManager[Edition])
+assert_type(Author().drafts, RelatedManager[Draft])
+Author().edition_set  # E: `Author` has no attribute `edition_set`
+Author().draft_set  # E: `Author` has no attribute `draft_set`
+"#,
+);
+
 // Unrelated kwargs unpacked on a model with no `Meta.default_related_name` keep the existing
 // `<model>_set` fallback.
 django_testcase!(
