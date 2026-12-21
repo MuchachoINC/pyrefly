@@ -2510,9 +2510,10 @@ fn definition_lookup(c: &mut Criterion) {
                 let walk = LazyCell::force(&walk);
                 b.iter(|| black_box(walk.find_every_definition(true)))
             });
-            // A walk for each read takes time quadratic in the length of a chain, seconds for
-            // each iteration at 10,000 reads.
-            if n < 10000 {
+            // A walk for each read takes time quadratic in the length of a chain. The growth
+            // shows at 1,000 reads already, and at 5,000 reads one iteration takes seconds, which
+            // makes the benchmark too slow to run under CodSpeed's simulation.
+            if n == 1000 {
                 group.bench_function(format!("{name}_{n}_a_walk_each"), |b| {
                     let walk = LazyCell::force(&walk);
                     b.iter(|| black_box(walk.find_every_definition(false)))
