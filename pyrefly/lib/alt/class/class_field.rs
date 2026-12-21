@@ -7486,6 +7486,56 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
+    /// A `__bool__` defined in `cls` must return `bool`: at runtime, `bool()`, `not` and
+    /// truthiness tests raise `TypeError` when it returns anything else. The error goes on the
+    /// definition only, not on each truthiness use, so one bad method gives one error.
+    pub(crate) fn check_dunder_bool_return_type(&self, cls: &Class, errors: &ErrorCollector) {
+        // A TypedDict key named `__bool__` is a dictionary entry, not a special method.
+        if self.is_typed_dict_class(cls) {
+            return;
+        }
+        let Some(field) =
+            self.get_non_synthesized_field_from_current_class_only(cls, &dunder::BOOL)
+        else {
+            return;
+        };
+        // Only a `def __bool__` in the class body. A property returns its callable through the
+        // descriptor, and an instance attribute is never used for implicit special-method lookup.
+        if !matches!(
+            field.0,
+            ClassFieldInner::Method {
+                is_classvar: false,
+                ..
+            }
+        ) {
+            return;
+        }
+        // A non-callable `__bool__` is already reported where it is used.
+        let Some(return_type) = field.ty().callable_return_type(self.heap, self) else {
+            return;
+        };
+        let want = self.heap.mk_class_type(self.stdlib.bool().clone());
+        if self.is_subset_eq(&return_type, &want) {
+            return;
+        }
+        let Some(range) = self
+            .get_class_fields(cls)
+            .and_then(|fields| fields.field_decl_range(&dunder::BOOL))
+        else {
+            return;
+        };
+        self.error(
+            errors,
+            range,
+            ErrorKind::BadReturn,
+            format!(
+                "`{}.__bool__` should return `bool`, not `{}`",
+                cls.name(self),
+                self.display(return_type),
+            ),
+        );
+    }
+
     /// A base without `__get__` promises that reads return the stored object itself.
     /// Each declaration preserves its direct-base contracts. Existing getter overrides
     /// remain subject to ordinary override and multiple-inheritance consistency checks.

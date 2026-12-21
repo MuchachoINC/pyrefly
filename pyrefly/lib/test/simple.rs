@@ -2635,6 +2635,92 @@ def test(o: C):
 "#,
 );
 
+// https://github.com/pyrefly-org/pyrefly/issues/5961
+testcase!(
+    test_dunder_bool_bad_return_type,
+    r#"
+class ReturnsInt:
+    def __bool__(self) -> int:  # E: `ReturnsInt.__bool__` should return `bool`, not `int`
+        return 1
+
+class ReturnsStr:
+    def __bool__(self) -> str:  # E: `ReturnsStr.__bool__` should return `bool`, not `str`
+        return ""
+
+class ReturnsOptional:
+    def __bool__(self) -> bool | None:  # E: should return `bool`, not `bool | None`
+        return None
+
+# The error is on the definition only, not on each use.
+if ReturnsInt(): ...
+x = bool(ReturnsInt())
+
+# A subclass that inherits a bad `__bool__` is not reported again.
+class Child(ReturnsInt):
+    pass
+"#,
+);
+
+testcase!(
+    test_dunder_bool_good_return_type,
+    r#"
+from typing import Any, Literal, NoReturn, Never
+
+class ReturnsBool:
+    def __bool__(self) -> bool:
+        return True
+
+class ReturnsLiteral:
+    def __bool__(self) -> Literal[False]:
+        return False
+
+class ReturnsAny:
+    def __bool__(self) -> Any:
+        return 1
+
+class ReturnsNever:
+    def __bool__(self) -> Never:
+        raise Exception()
+
+class ReturnsNoReturn:
+    def __bool__(self) -> NoReturn:
+        raise Exception()
+
+class Unannotated:
+    def __bool__(self):
+        return True
+
+# A subclass that inherits `__bool__` is not reported again.
+class Child(ReturnsBool):
+    pass
+"#,
+);
+
+testcase!(
+    test_dunder_bool_return_type_not_a_method,
+    r#"
+from typing import Callable, TypedDict
+
+def returns_int() -> int:
+    return 1
+
+# A property: Python calls whatever the getter returns, so this check does not apply.
+class PropertyBool:
+    @property
+    def __bool__(self) -> Callable[[], bool]:
+        return lambda: True
+
+# Instance attributes are never used for `bool()` or truthiness tests.
+class InstanceBool:
+    def __init__(self) -> None:
+        self.__bool__ = returns_int
+
+# A TypedDict key named `__bool__` is a dictionary entry, not a method.
+class TD(TypedDict):
+    __bool__: Callable[[], int]
+"#,
+);
+
 testcase!(
     test_valid_dunder_bool,
     r#"
