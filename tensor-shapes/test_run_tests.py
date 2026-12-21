@@ -8,8 +8,36 @@ import unittest
 from pathlib import Path
 from unittest.mock import call, Mock, patch
 
+import run_all_shape_tests
 import run_tests
 from run_tests import shaped_array_reference_lines
+
+
+class ShapeTestSelectionTest(unittest.TestCase):
+    @patch.object(run_all_shape_tests, "run")
+    def test_efficiency_lints_run_in_both_modes(self, run: Mock) -> None:
+        run_all_shape_tests.run_cargo_rust_tests()
+        run_all_shape_tests.run_buck_rust_tests()
+        test_filter = "pytorch_efficiency_lint"
+        cargo = [
+            "cargo",
+            "test",
+            "-p",
+            "pyrefly",
+            "--lib",
+            "--test",
+            "pyrefly_check_tests",
+        ]
+        buck = [
+            "buck",
+            "test",
+            "pyrefly:pyrefly_library",
+            "pyrefly:pyrefly_check_tests",
+        ]
+        run.assert_any_call([*cargo, test_filter, "--", "--include-ignored"])
+        run.assert_any_call(
+            [*buck, "--", test_filter, "--run-disabled", "--return-zero-on-skips"]
+        )
 
 
 class ShapedArrayCorpusGuardTest(unittest.TestCase):

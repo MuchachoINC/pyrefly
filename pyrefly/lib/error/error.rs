@@ -806,7 +806,6 @@ pub(crate) fn lsp_severity(severity: ShownSeverity, has_tag: bool) -> Diagnostic
     }
 }
 
-#[cfg(test)]
 pub(crate) fn print_errors(project_root: &Path, errors: &[Error]) {
     let mut buf = Vec::new();
     {

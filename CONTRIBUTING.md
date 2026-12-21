@@ -92,7 +92,8 @@ Here's an overview of some important directories:
 - `pyrefly/lib/solver` - Solving type variables and checking if a type is
   assignable to another type
 - `pyrefly/lib/state` - Internal state for the language server
-- `pyrefly/lib/test` - Integration tests for the typechecker
+- `pyrefly/tests/check` - Type checker integration tests
+- `pyrefly/lib/test` - Tests that use type checker internals
 - `pyrefly/lib/test/lsp` - Integration tests for the language server
 - `conformance` - Typing conformance tests pulled from
   [python/typing](https://github.com/python/typing/tree/main/conformance). Don't
@@ -135,7 +136,7 @@ Here's where you can add new integration tests, based on the type of issue
 you're working on:
 
 - configurations: `test/`
-- type checking: `pyrefly/lib/test/`
+- type checking: `pyrefly/tests/check/` (or `pyrefly/lib/test/` for tests that need internals)
 - language server: `pyrefly/lib/test/lsp/`
 
 Take a look at the existing tests for examples of how to write tests. We use a

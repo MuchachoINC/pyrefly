@@ -34,7 +34,10 @@ RUST_TEST_FILTERS: tuple[str, ...] = (
 TYPES_TEST_FILTERS: tuple[str, ...] = ("shape", "int", "dimension")
 
 BUCK_TYPES_TARGET: str = "fbcode//pyrefly/crates/pyrefly_types:pyrefly_types"
-BUCK_RUST_TARGET: str = "pyrefly:pyrefly_library"
+BUCK_RUST_TARGETS: tuple[str, ...] = (
+    "pyrefly:pyrefly_library",
+    "pyrefly:pyrefly_check_tests",
+)
 
 
 def print_step(message: str) -> None:
@@ -77,6 +80,8 @@ def run_cargo_rust_tests() -> None:
                 "-p",
                 "pyrefly",
                 "--lib",
+                "--test",
+                "pyrefly_check_tests",
                 test_filter,
                 "--",
                 "--include-ignored",
@@ -110,7 +115,7 @@ def run_buck_rust_tests() -> None:
             [
                 "buck",
                 "test",
-                BUCK_RUST_TARGET,
+                *BUCK_RUST_TARGETS,
                 "--",
                 test_filter,
                 "--run-disabled",

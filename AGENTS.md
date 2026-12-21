@@ -31,7 +31,8 @@ Here's an overview of some important directories:
 - pyrefly/lib/solver - Solving type variables and checking if a type is
   assignable to another type
 - pyrefly/lib/state - Internal state for the language server
-- pyrefly/lib/test - Integration tests for the typechecker
+- pyrefly/tests/check - Type checker integration tests
+- pyrefly/lib/test - Tests that use type checker internals
 - pyrefly/lib/test/lsp - Integration tests for the language server
 - crates/pyrefly_lsp_test/tests/interaction/lsp/lsp_interaction - Heavyweight integration tests for the
   language server (only add tests here if it's impossible to add them in the

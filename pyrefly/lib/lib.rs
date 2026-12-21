@@ -53,7 +53,7 @@ mod state;
 #[cfg(not(target_arch = "wasm32"))]
 mod stubgen;
 #[cfg(test)]
-mod test;
+pub mod test;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 mod tsp;
 
@@ -114,6 +114,7 @@ pub mod library {
                 pub use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusRequest;
                 pub use crate::lsp::wasm::provide_type::ProvideType;
                 pub use crate::module::bundled::BundledStub;
+                pub use crate::module::finder::find_import_for_test;
                 pub use crate::module::third_party::get_bundled_third_party;
                 pub use crate::module::typeshed::typeshed;
                 pub use crate::query::Query;
@@ -126,6 +127,7 @@ pub mod library {
                 pub use crate::query::TypeQueryStmtFunctionDef;
                 pub use crate::query::TypeQueryStmtWalker;
                 pub use crate::query::type_table::TypeTableResponseData;
+                pub use crate::state::errors::check_testcase;
                 pub use crate::state::load::FileContents;
                 pub use crate::state::require::Require;
                 pub use crate::state::require::RequireLevels;
