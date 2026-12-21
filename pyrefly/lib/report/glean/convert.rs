@@ -46,6 +46,7 @@ use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprCall;
+use ruff_python_ast::ExprLambda;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprNamed;
 use ruff_python_ast::ExprStringLiteral;
@@ -372,20 +373,39 @@ pub(crate) fn gather_nonlocal_variables(
     (Arc::new(globals), Arc::new(nonlocals))
 }
 
-/// The expressions in a statement that bind names: walrus (`:=`) expressions, and the `for`
-/// clauses of comprehensions and generator expressions.
+/// The expressions in a statement that bind names: walrus (`:=`) expressions, the `for`
+/// clauses of comprehensions and generator expressions, and lambdas, which bind their parameters.
 #[derive(Default)]
 struct ExprBindings<'a> {
+    /// The walrus expressions that bind names in the statement's scope.
     named_exprs: Vec<&'a ExprNamed>,
+    /// The walrus expressions in the body of a lambda, which bind names in the lambda's scope.
+    lambda_named_exprs: Vec<&'a ExprNamed>,
     comprehensions: Vec<&'a Comprehension>,
+    lambdas: Vec<&'a ExprLambda>,
+    /// The number of lambda bodies around the expression being visited.
+    lambda_depth: usize,
 }
 
 impl<'a> SourceOrderVisitor<'a> for ExprBindings<'a> {
     fn visit_stmt(&mut self, _: &'a Stmt) {}
 
     fn visit_expr(&mut self, expr: &'a Expr) {
-        if let Expr::Named(named) = expr {
-            self.named_exprs.push(named);
+        match expr {
+            Expr::Named(named) if self.lambda_depth > 0 => self.lambda_named_exprs.push(named),
+            Expr::Named(named) => self.named_exprs.push(named),
+            // A lambda's defaults run in the enclosing scope, and its body in the lambda's.
+            Expr::Lambda(lambda) => {
+                self.lambdas.push(lambda);
+                if let Some(parameters) = &lambda.parameters {
+                    self.visit_parameters(parameters);
+                }
+                self.lambda_depth += 1;
+                self.visit_expr(&lambda.body);
+                self.lambda_depth -= 1;
+                return;
+            }
+            _ => {}
         }
         walk_expr(self, expr);
     }
@@ -1930,6 +1950,11 @@ impl GleanState<'_> {
     /// it, e.g. `x` in `[x for x in xs]` is `m.f.<locals>.<comprehension>.x` in function `m.f`.
     /// Uses resolve to it through the definition position, which is distinct for each
     /// comprehension. A walrus target in a comprehension binds the enclosing scope, as in Python.
+    ///
+    /// A lambda is a function named `<lambda>`, as its `__qualname__` says, so its locals, its
+    /// parameters and the walrus targets in its body, are in `<lambda>.<locals>` inside the scope,
+    /// as a function's are in `<locals>`: `x` in `lambda x: x` is `m.f.<locals>.<lambda>.<locals>.x`
+    /// in function `m.f`. All the lambdas of a scope share that scope, as its comprehensions do.
     fn declare_statement(&mut self, stmt: &Stmt, context: &NodeContext) -> NodeContext {
         self.statement_scope = self.scope_in(&context.container, &ScopeType::Local);
         let bindings = expr_bindings(stmt);
@@ -1941,6 +1966,22 @@ impl GleanState<'_> {
             for name in bound_names(&comprehension.target) {
                 let identifier = Ast::expr_name_identifier(name.clone());
                 self.declare(&identifier, comprehension_scope.clone());
+            }
+        }
+        let lambda_scope = join_names(&self.statement_scope, "<lambda>.<locals>");
+        for lambda in bindings.lambdas {
+            for parameter in lambda
+                .parameters
+                .iter()
+                .flat_map(|parameters| parameters.iter())
+            {
+                self.declare(parameter.name(), lambda_scope.clone());
+            }
+        }
+        for named in bindings.lambda_named_exprs {
+            for name in bound_names(&named.target) {
+                let identifier = Ast::expr_name_identifier(name.clone());
+                self.declare(&identifier, lambda_scope.clone());
             }
         }
 
@@ -2064,13 +2105,32 @@ impl GleanState<'_> {
 
         let mut decl_infos = vec![];
         let bindings = expr_bindings(stmt);
-        for named in bindings.named_exprs {
+        for named in bindings
+            .named_exprs
+            .iter()
+            .chain(&bindings.lambda_named_exprs)
+        {
             let info = AssignInfo {
                 range: named.range(),
                 type_info: None,
                 value: Some(named.value.as_ref()),
             };
             self.variable_facts(&named.target, &info, context, None, &mut decl_infos);
+        }
+        for lambda in &bindings.lambdas {
+            for parameter in lambda
+                .parameters
+                .iter()
+                .flat_map(|parameters| parameters.iter())
+            {
+                decl_infos.push(self.variable_info(
+                    self.declared_name(parameter.name()),
+                    parameter.name().range(),
+                    None,
+                    None,
+                    context,
+                ));
+            }
         }
         for comprehension in bindings.comprehensions {
             let info = AssignInfo {

@@ -1,0 +1,4607 @@
+[
+  {
+    "facts": [],
+    "predicate": "gencode.GenCode.1"
+  },
+  {
+    "facts": [],
+    "predicate": "python.DeclarationDocstring.4"
+  },
+  {
+    "facts": [],
+    "predicate": "python.ImportStarLocation.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": ""
+      }
+    ],
+    "predicate": "python.Name.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "call_args": [],
+          "callee_span": {
+            "length": 3,
+            "start": 279
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "call_args": [
+            {
+              "label": {
+                "id": 0,
+                "key": "key"
+              },
+              "span": {
+                "length": 24,
+                "start": 219
+              }
+            },
+            {
+              "span": {
+                "length": 6,
+                "start": 211
+              }
+            }
+          ],
+          "callee_span": {
+            "length": 40,
+            "start": 204
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          }
+        }
+      }
+    ],
+    "predicate": "python.FileCall.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "callee": {
+            "id": 0,
+            "key": "sorted"
+          },
+          "caller": {
+            "id": 0,
+            "key": "lambdas.apply"
+          }
+        }
+      }
+    ],
+    "predicate": "python.CalleeToCaller.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "cls": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.<lambda>.<locals>.self"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "cls": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.f"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "cls": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.g"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "cls": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.x"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "func": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply.<locals>.<lambda>.<locals>.value"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "func": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply.<locals>.values"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "cls": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "func": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<comprehension>.v"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.u"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.w"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.x"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.xs"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.y"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.y"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.z"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.by_parameter"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.by_walrus"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.in_comprehension"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.nested"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.same_name"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.x"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "container": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.y"
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    "predicate": "python.ContainingTopLevelDeclaration.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "cls": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 62,
+            "start": 291
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "func": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 94,
+            "start": 150
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "module": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 354,
+            "start": 0
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<comprehension>.v"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 11,
+            "start": 106
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.u"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 6,
+            "start": 98
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.w"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 6,
+            "start": 54
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.x"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 1,
+            "start": 262
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.xs"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 2,
+            "start": 92
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.y"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 1,
+            "start": 144
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.y"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 1,
+            "start": 28
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.z"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 1,
+            "start": 271
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.<lambda>.<locals>.self"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 4,
+            "start": 325
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.f"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 21,
+            "start": 314
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.g"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 13,
+            "start": 340
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.x"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 5,
+            "start": 304
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply.<locals>.<lambda>.<locals>.value"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 5,
+            "start": 230
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply.<locals>.values"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 6,
+            "start": 160
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.by_parameter"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 26,
+            "start": 6
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.by_walrus"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 32,
+            "start": 33
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.in_comprehension"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 58,
+            "start": 66
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.nested"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 36,
+            "start": 246
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.same_name"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 23,
+            "start": 125
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.x"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 5,
+            "start": 284
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "declaration": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.y"
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 5,
+            "start": 0
+          }
+        }
+      }
+    ],
+    "predicate": "python.DeclarationLocation.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "cls": {
+              "id": 0,
+              "key": {
+                "bases": [],
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.C"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 62,
+            "start": 291
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "func": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.apply"
+                    }
+                  }
+                },
+                "is_async": false,
+                "kwonly_params": [],
+                "params": [
+                  {
+                    "name": {
+                      "id": 0,
+                      "key": "values"
+                    },
+                    "typeInfo": {
+                      "displayType": {
+                        "id": 0,
+                        "key": "list[int]"
+                      },
+                      "xrefs": [
+                        {
+                          "source": {
+                            "length": 3,
+                            "start": 5
+                          },
+                          "target": {
+                            "id": 0,
+                            "key": "int"
+                          }
+                        },
+                        {
+                          "source": {
+                            "length": 4,
+                            "start": 0
+                          },
+                          "target": {
+                            "id": 0,
+                            "key": "list"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "posonly_params": [],
+                "returnsInfo": {
+                  "displayType": {
+                    "id": 0,
+                    "key": "list[int]"
+                  },
+                  "xrefs": [
+                    {
+                      "source": {
+                        "length": 3,
+                        "start": 5
+                      },
+                      "target": {
+                        "id": 0,
+                        "key": "int"
+                      }
+                    },
+                    {
+                      "source": {
+                        "length": 4,
+                        "start": 0
+                      },
+                      "target": {
+                        "id": 0,
+                        "key": "list"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 94,
+            "start": 150
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "module": {
+              "id": 0,
+              "key": {
+                "module": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 354,
+            "start": 0
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "cls": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas.C"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.C.<lambda>.<locals>.self"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 4,
+            "start": 325
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "cls": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas.C"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.C.f"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 21,
+            "start": 314
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "cls": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas.C"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.C.g"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 13,
+            "start": 340
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "cls": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas.C"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.C.x"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 5,
+            "start": 304
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "func": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas.apply"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.apply.<locals>.<lambda>.<locals>.value"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 5,
+            "start": 230
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "func": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas.apply"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.apply.<locals>.values"
+                    }
+                  }
+                },
+                "typeInfo": {
+                  "displayType": {
+                    "id": 0,
+                    "key": "list[int]"
+                  },
+                  "xrefs": [
+                    {
+                      "source": {
+                        "length": 3,
+                        "start": 5
+                      },
+                      "target": {
+                        "id": 0,
+                        "key": "int"
+                      }
+                    },
+                    {
+                      "source": {
+                        "length": 4,
+                        "start": 0
+                      },
+                      "target": {
+                        "id": 0,
+                        "key": "list"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 6,
+            "start": 160
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.<comprehension>.v"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 11,
+            "start": 106
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.<lambda>.<locals>.u"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 6,
+            "start": 98
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.<lambda>.<locals>.w"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 6,
+            "start": 54
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.<lambda>.<locals>.x"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 1,
+            "start": 262
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.<lambda>.<locals>.xs"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 2,
+            "start": 92
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.<lambda>.<locals>.y"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 1,
+            "start": 144
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.<lambda>.<locals>.y"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 1,
+            "start": 28
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.<lambda>.<locals>.z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 1,
+            "start": 271
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.by_parameter"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 26,
+            "start": 6
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.by_walrus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 32,
+            "start": 33
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.in_comprehension"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 58,
+            "start": 66
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.nested"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 36,
+            "start": 246
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.same_name"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 23,
+            "start": 125
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.x"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 5,
+            "start": 284
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "definition": {
+            "variable": {
+              "id": 0,
+              "key": {
+                "container": {
+                  "module": {
+                    "id": 0,
+                    "key": {
+                      "name": {
+                        "id": 0,
+                        "key": "lambdas"
+                      }
+                    }
+                  }
+                },
+                "declaration": {
+                  "id": 0,
+                  "key": {
+                    "name": {
+                      "id": 0,
+                      "key": "lambdas.y"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "span": {
+            "length": 5,
+            "start": 0
+          }
+        }
+      }
+    ],
+    "predicate": "python.DefinitionLocation.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "digest": {
+            "hash": "f9063f730537cbc57582aece0c2705b945aa5d36c86ab638448ae4534fb9e94e",
+            "size": 354
+          },
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          }
+        }
+      }
+    ],
+    "predicate": "digest.FileDigest.1"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "endsInNewline": true,
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "hasUnicodeOrTabs": false,
+          "lengths": [
+            1,
+            1,
+            1,
+            1,
+            10,
+            18,
+            24,
+            26,
+            27,
+            33,
+            37,
+            43,
+            52,
+            59,
+            6,
+            6,
+            9
+          ]
+        }
+      }
+    ],
+    "predicate": "src.FileLines.1"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "language": 7
+        }
+      }
+    ],
+    "predicate": "src.FileLanguage.1"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 103
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.<comprehension>.v"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 123
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.<lambda>.<locals>.u"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 147
+            },
+            {
+              "length": 1,
+              "start": 31
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.<lambda>.<locals>.y"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 276
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.<lambda>.<locals>.z"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 279
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.<lambda>.<locals>.x"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 352
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.x"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 64
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.<lambda>.<locals>.w"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 2,
+              "start": 115
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.<lambda>.<locals>.xs"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 3,
+              "start": 173
+            },
+            {
+              "length": 3,
+              "start": 187
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "int"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 4,
+              "start": 168
+            },
+            {
+              "length": 4,
+              "start": 182
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "list"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 4,
+              "start": 331
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.C.<lambda>.<locals>.self"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 5,
+              "start": 238
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.apply.<locals>.<lambda>.<locals>.value"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 6,
+              "start": 204
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "sorted"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 6,
+              "start": 211
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "lambdas.apply.<locals>.values"
+          }
+        }
+      }
+    ],
+    "predicate": "python.XRefsViaNameByTarget.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 103
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<comprehension>.v"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 123
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.u"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 147
+            },
+            {
+              "length": 1,
+              "start": 31
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.y"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 276
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.z"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 279
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.x"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 352
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.x"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 1,
+              "start": 64
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.w"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 2,
+              "start": 115
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.xs"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 3,
+              "start": 173
+            },
+            {
+              "length": 3,
+              "start": 187
+            }
+          ],
+          "target": {
+            "external": {
+              "id": 0,
+              "key": "int"
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 4,
+              "start": 168
+            },
+            {
+              "length": 4,
+              "start": 182
+            }
+          ],
+          "target": {
+            "external": {
+              "id": 0,
+              "key": "list"
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 4,
+              "start": 331
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.<lambda>.<locals>.self"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 5,
+              "start": 238
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply.<locals>.<lambda>.<locals>.value"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 6,
+              "start": 204
+            }
+          ],
+          "target": {
+            "external": {
+              "id": 0,
+              "key": "sorted"
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "spans": [
+            {
+              "length": 6,
+              "start": 211
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply.<locals>.values"
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    "predicate": "python.TargetUses.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "xrefs": [
+            {
+              "source": {
+                "length": 1,
+                "start": 103
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<comprehension>.v"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 123
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.u"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 147
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.y"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 276
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.z"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 279
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.x"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 31
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.y"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 352
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.x"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 64
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.w"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 2,
+                "start": 115
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.<lambda>.<locals>.xs"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 3,
+                "start": 173
+              },
+              "target": {
+                "name": {
+                  "id": 0,
+                  "key": "int"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 3,
+                "start": 187
+              },
+              "target": {
+                "name": {
+                  "id": 0,
+                  "key": "int"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 4,
+                "start": 168
+              },
+              "target": {
+                "name": {
+                  "id": 0,
+                  "key": "list"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 4,
+                "start": 182
+              },
+              "target": {
+                "name": {
+                  "id": 0,
+                  "key": "list"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 4,
+                "start": 331
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.C.<lambda>.<locals>.self"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 5,
+                "start": 238
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply.<locals>.<lambda>.<locals>.value"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 6,
+                "start": 204
+              },
+              "target": {
+                "name": {
+                  "id": 0,
+                  "key": "sorted"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 6,
+                "start": 211
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "lambdas.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "lambdas.apply.<locals>.values"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "predicate": "python.xrefs.XRefsByFile.1"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "lambdas.py"
+          },
+          "xrefs": [
+            {
+              "source": {
+                "length": 1,
+                "start": 103
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.<comprehension>.v"
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 123
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.<lambda>.<locals>.u"
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 147
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.<lambda>.<locals>.y"
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 276
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.<lambda>.<locals>.z"
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 279
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.<lambda>.<locals>.x"
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 31
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.<lambda>.<locals>.y"
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 352
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.x"
+              }
+            },
+            {
+              "source": {
+                "length": 1,
+                "start": 64
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.<lambda>.<locals>.w"
+              }
+            },
+            {
+              "source": {
+                "length": 2,
+                "start": 115
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.<lambda>.<locals>.xs"
+              }
+            },
+            {
+              "source": {
+                "length": 3,
+                "start": 173
+              },
+              "target": {
+                "id": 0,
+                "key": "int"
+              }
+            },
+            {
+              "source": {
+                "length": 3,
+                "start": 187
+              },
+              "target": {
+                "id": 0,
+                "key": "int"
+              }
+            },
+            {
+              "source": {
+                "length": 4,
+                "start": 168
+              },
+              "target": {
+                "id": 0,
+                "key": "list"
+              }
+            },
+            {
+              "source": {
+                "length": 4,
+                "start": 182
+              },
+              "target": {
+                "id": 0,
+                "key": "list"
+              }
+            },
+            {
+              "source": {
+                "length": 4,
+                "start": 331
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.C.<lambda>.<locals>.self"
+              }
+            },
+            {
+              "source": {
+                "length": 5,
+                "start": 238
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.apply.<locals>.<lambda>.<locals>.value"
+              }
+            },
+            {
+              "source": {
+                "length": 6,
+                "start": 204
+              },
+              "target": {
+                "id": 0,
+                "key": "sorted"
+              }
+            },
+            {
+              "source": {
+                "length": 6,
+                "start": 211
+              },
+              "target": {
+                "id": 0,
+                "key": "lambdas.apply.<locals>.values"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "predicate": "python.XRefsViaNameByFile.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": ""
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": ""
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "lambdas"
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<comprehension>"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "<comprehension>"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<comprehension>.v"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "v"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<comprehension>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "lambdas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<lambda>.<locals>"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "<locals>"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<lambda>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "lambdas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<lambda>.<locals>.u"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "u"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<lambda>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "lambdas"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<lambda>.<locals>.w"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "w"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<lambda>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "lambdas"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<lambda>.<locals>.x"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "x"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<lambda>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "lambdas"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<lambda>.<locals>.xs"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "xs"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<lambda>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "lambdas"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<lambda>.<locals>.y"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "y"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<lambda>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "lambdas"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.<lambda>.<locals>.z"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "z"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<lambda>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "lambdas"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.C"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "C"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.C.<lambda>.<locals>"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "<locals>"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<lambda>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "C"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "lambdas"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.C.<lambda>.<locals>.self"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "self"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<lambda>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "C"
+                        },
+                        "parent": {
+                          "id": 0,
+                          "key": {
+                            "local_name": {
+                              "id": 0,
+                              "key": "lambdas"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.C.f"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "f"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "C"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "lambdas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.C.g"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "g"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "C"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "lambdas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.C.x"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "x"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "C"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "lambdas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.apply"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "apply"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.apply.<locals>"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "<locals>"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "apply"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "lambdas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.apply.<locals>.<lambda>.<locals>"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "<locals>"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<lambda>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<locals>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "apply"
+                        },
+                        "parent": {
+                          "id": 0,
+                          "key": {
+                            "local_name": {
+                              "id": 0,
+                              "key": "lambdas"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.apply.<locals>.<lambda>.<locals>.value"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "value"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "<lambda>"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "<locals>"
+                        },
+                        "parent": {
+                          "id": 0,
+                          "key": {
+                            "local_name": {
+                              "id": 0,
+                              "key": "apply"
+                            },
+                            "parent": {
+                              "id": 0,
+                              "key": {
+                                "local_name": {
+                                  "id": 0,
+                                  "key": "lambdas"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.apply.<locals>.values"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "values"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "<locals>"
+                },
+                "parent": {
+                  "id": 0,
+                  "key": {
+                    "local_name": {
+                      "id": 0,
+                      "key": "apply"
+                    },
+                    "parent": {
+                      "id": 0,
+                      "key": {
+                        "local_name": {
+                          "id": 0,
+                          "key": "lambdas"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.by_parameter"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "by_parameter"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.by_walrus"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "by_walrus"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.in_comprehension"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "in_comprehension"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.nested"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "nested"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.same_name"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "same_name"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.x"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "x"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "id": 0,
+          "key": "lambdas.y"
+        },
+        "value": {
+          "id": 0,
+          "key": {
+            "local_name": {
+              "id": 0,
+              "key": "y"
+            },
+            "parent": {
+              "id": 0,
+              "key": {
+                "local_name": {
+                  "id": 0,
+                  "key": "lambdas"
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    "predicate": "python.NameToSName.4"
+  },
+  {
+    "facts": [
+      {
+        "id": 0,
+        "key": {
+          "name": {
+            "id": 0,
+            "key": "lambdas"
+          }
+        }
+      }
+    ],
+    "predicate": "python.Module.4"
+  },
+  {
+    "schema_id": "60aea86d7ff049228df605cf3fda4c67"
+  }
+]

@@ -288,6 +288,25 @@ class Outer:
 totals = [n * 2 for n in range(3)]
 "#;
 
+    let lambdas = r#"y = 1
+by_parameter = lambda y: y
+by_walrus = lambda: (w := 1) + w
+in_comprehension = lambda xs: [(u := v) for v in xs] and u
+same_name = lambda y: y
+
+def apply(values: list[int]) -> list[int]:
+    return sorted(values, key=lambda value: -value)
+
+nested = lambda x=lambda z=1: z: x()
+
+x = 0
+
+class C:
+    x = 1
+    f = lambda self: self
+    g = lambda: x
+"#;
+
     let string_literal = r#"from enum import StrEnum
 from typing import Literal, LiteralString
 
@@ -327,6 +346,7 @@ class Colour(StrEnum):
         ("inherited_members", inherited_members),
         ("nested_later_class", nested_later_class),
         ("comprehensions", comprehensions),
+        ("lambdas", lambdas),
         ("string_literal", string_literal),
     ];
     let (handles, state) = mk_multi_file_state_assert_no_errors(&files, Require::Everything);
