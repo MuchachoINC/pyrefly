@@ -546,8 +546,10 @@ enum AttributeBase1 {
     LiteralString,
     LiteralAlias(Box<Type>),
     ClassInstance(ClassType),
-    /// A function with a precise `__wrapped__` attribute and ordinary function behavior.
-    WrappedFunction(ClassType, Type),
+    /// An instance of a class with one attribute that the class does not declare. For example, a
+    /// function with a precise `__wrapped__` attribute has ordinary function behavior plus
+    /// `__wrapped__`.
+    WithAttribute(ClassType, Name, Type),
     ClassObject(ClassBase),
     Module(ModuleType),
     /// Attribute access on a type parameter in a value position.
@@ -782,9 +784,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AttributeBase1::ClassInstance(class) => {
                 self.add_class_fields(class.class_object(), candidates);
             }
-            AttributeBase1::WrappedFunction(class, _) => {
+            AttributeBase1::WithAttribute(class, name, _) => {
                 self.add_class_fields(class.class_object(), candidates);
-                candidates.insert(Name::new_static("__wrapped__"));
+                candidates.insert(name.clone());
             }
             AttributeBase1::ClassObject(class_base) => {
                 self.add_class_fields(class_base.class_object(), candidates);
@@ -2176,9 +2178,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.lookup_attr_static1((**protocol_base).clone(), attr_name, acc)
                 }
             }
-            AttributeBase1::WrappedFunction(class, wrapped) => {
-                if attr_name.as_str() == "__wrapped__" {
-                    acc.found_type(wrapped.clone(), base);
+            AttributeBase1::WithAttribute(class, name, ty) => {
+                if attr_name == name {
+                    acc.found_type(ty.clone(), base);
                 } else {
                     self.lookup_attr_static1(
                         AttributeBase1::ClassInstance(class.clone()),
@@ -2543,7 +2545,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
             AttributeBase1::ClassInstance(cls)
-            | AttributeBase1::WrappedFunction(cls, _)
+            | AttributeBase1::WithAttribute(cls, ..)
             | AttributeBase1::SelfType(cls)
             | AttributeBase1::EnumLiteral(LitEnum { class: cls, .. })
             | AttributeBase1::Quantified(_, cls)
@@ -2976,7 +2978,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 } else {
                     self.stdlib.function_type().clone()
                 };
-                acc.push(AttributeBase1::WrappedFunction(class, (**wrapped).clone()));
+                acc.push(AttributeBase1::WithAttribute(
+                    class,
+                    Name::new_static("__wrapped__"),
+                    (**wrapped).clone(),
+                ));
             }
             Type::Callable(_) => acc.push(AttributeBase1::ClassInstance(
                 self.stdlib.function_type().clone(),
@@ -3891,7 +3897,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             AttributeBase1::LiteralString
             | AttributeBase1::LiteralAlias(_)
-            | AttributeBase1::WrappedFunction(..)
+            | AttributeBase1::WithAttribute(..)
             | AttributeBase1::Module(_)
             | AttributeBase1::QuantifiedValue(_)
             | AttributeBase1::Any(_)
@@ -3930,12 +3936,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | AttributeBase1::Quantified(_, class) => {
                 self.completions_class_type(class, expected_attribute_name, res)
             }
-            AttributeBase1::WrappedFunction(class, _) => {
+            AttributeBase1::WithAttribute(class, name, _) => {
                 self.completions_class_type(class, expected_attribute_name, res);
-                let name = Name::new_static("__wrapped__");
-                if expected_attribute_name.is_none_or(|expected| *expected == name) {
+                if expected_attribute_name.is_none_or(|expected| expected == name) {
                     res.push(AttrInfo {
-                        name,
+                        name: name.clone(),
                         ty: None,
                         is_deprecated: false,
                         definition: AttrDefinition::Synthetic,
