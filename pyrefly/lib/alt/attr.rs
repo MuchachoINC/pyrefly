@@ -3145,6 +3145,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | Type::Falsy
             | Type::Truthy
             | Type::Ellipsis => {}
+            Type::HasAttr(name) => acc.push(AttributeBase1::WithAttribute(
+                self.stdlib.object().clone(),
+                name,
+                self.heap.mk_any_implicit(),
+            )),
         }
     }
 

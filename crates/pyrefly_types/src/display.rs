@@ -1818,6 +1818,7 @@ impl<'a> TypeDisplayContext<'a> {
             Type::Ellipsis => output.write_str("..."),
             Type::Falsy => output.write_str("Falsy"),
             Type::Truthy => output.write_str("Truthy"),
+            Type::HasAttr(name) => write!(output, "HasAttr[\"{name}\"]"),
             Type::Any(style) => match style {
                 AnyStyle::Explicit => self.maybe_fmt_with_module("typing", "Any", output),
                 AnyStyle::Implicit | AnyStyle::Error | AnyStyle::MissingImport

@@ -503,6 +503,7 @@ pub(super) fn type_to_indexed_shape(
         Type::Materialization => indexed_named_leaf(table, "Materialization"),
         Type::Falsy => indexed_named_leaf(table, "Falsy"),
         Type::Truthy => indexed_named_leaf(table, "Truthy"),
+        Type::HasAttr(_) => indexed_named_leaf(table, "HasAttr"),
         Type::Var(_) => indexed_named_leaf(table, "typing.Any"),
         Type::IntTuple(_) => indexed_named_leaf(table, "IntTuple"),
         Type::NamedInts(_) => indexed_named_leaf(table, "NamedInts"),

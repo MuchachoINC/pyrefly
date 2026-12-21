@@ -459,6 +459,7 @@ pub(crate) fn type_to_structured(
         Type::Materialization
         | Type::Falsy
         | Type::Truthy
+        | Type::HasAttr(_)
         | Type::Var(_)
         | Type::Intersect(_)
         | Type::SpecialForm(_)

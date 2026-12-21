@@ -1307,6 +1307,9 @@ pub enum Type {
     /// operand `x: A` of `x or y` is returned only when it is truthy, so it contributes
     /// `A & Truthy` to the result, and a later falsy narrow removes that member.
     Truthy,
+    /// Every value that has the named attribute. `hasattr(x, "attr")` narrows `x` by intersecting
+    /// it with this type.
+    HasAttr(Name),
     None,
 }
 
@@ -1361,7 +1364,7 @@ impl Visit for Type {
             Type::KwargsValue(x) => x.visit(f),
             Type::Type(x) | Type::LiteralAlias(x) => x.visit(f),
             Type::TypeForm(x) => x.visit(f),
-            Type::Ellipsis | Type::Falsy | Type::Truthy => {}
+            Type::Ellipsis | Type::Falsy | Type::Truthy | Type::HasAttr(_) => {}
             Type::Any(x) => x.visit(f),
             Type::Never(x) => x.visit(f),
             Type::TypeAlias(x) => x.visit(f),
@@ -1425,7 +1428,7 @@ impl VisitMut for Type {
             Type::KwargsValue(x) => x.visit_mut(f),
             Type::Type(x) | Type::LiteralAlias(x) => x.visit_mut(f),
             Type::TypeForm(x) => x.visit_mut(f),
-            Type::Ellipsis | Type::Falsy | Type::Truthy => {}
+            Type::Ellipsis | Type::Falsy | Type::Truthy | Type::HasAttr(_) => {}
             Type::Any(x) => x.visit_mut(f),
             Type::Never(x) => x.visit_mut(f),
             Type::TypeAlias(x) => x.visit_mut(f),
@@ -2939,6 +2942,7 @@ impl Type {
             | Type::Materialization
             | Type::Falsy
             | Type::Truthy
+            | Type::HasAttr(_)
             | Type::None => false,
         })
     }
