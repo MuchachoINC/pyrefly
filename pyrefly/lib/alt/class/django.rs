@@ -38,6 +38,7 @@ use ruff_python_ast::ExprCall;
 use ruff_python_ast::ExprStringLiteral;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
+use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use vec1::vec1;
 
@@ -56,10 +57,12 @@ use crate::alt::types::class_metadata::DjangoModelMetadata;
 use crate::alt::types::class_metadata::DjangoRestFrameworkSerializerKind;
 use crate::alt::types::class_metadata::DjangoReverseRelationIndex;
 use crate::alt::types::instance::Instance;
+use crate::binding::binding::Binding;
+use crate::binding::binding::BindingClass;
 use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::ClassFieldDefinition;
 use crate::binding::binding::ExprOrBinding;
-use crate::binding::django::DjangoDefaultRelatedName;
+use crate::binding::binding::KeyClassField;
 use crate::binding::django::DjangoFieldInfo;
 use crate::error::collector::ErrorCollector;
 
@@ -182,6 +185,13 @@ enum DjangoRelationKind {
     ForeignKey,
     OneToOne,
     ManyToMany,
+}
+
+/// What to do when the field does not explicitly name its reverse accessor.
+enum DjangoDefaultRelatedName<'a> {
+    Implicit,
+    Literal(&'a str),
+    Suppressed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2086,6 +2096,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if !self.get_metadata_for_class(source_class).is_django_model() {
                 continue;
             }
+            let default_related_name = self.django_model_related_name_default(source_class);
 
             for field_idx in &candidate_class.fields {
                 let binding = self.bindings().get(*field_idx);
@@ -2123,7 +2134,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     call_expr,
                     source_class,
                     relation_kind,
-                    &candidate_class.default_related_name,
+                    &default_related_name,
                 ) else {
                     continue;
                 };
@@ -2180,12 +2191,66 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    fn django_model_related_name_default(&self, model: &Class) -> DjangoDefaultRelatedName<'_> {
+        let bindings = self.bindings();
+        let field_definition = |class, name| {
+            let key = KeyClassField(class, Name::new_static(name));
+            let idx = bindings.key_to_idx_hashed_opt(Hashed::new(&key))?;
+            Some(&bindings.get(idx).definition)
+        };
+        // Read only the model's own nested Meta and its final class-body bindings.
+        // In particular, don't resolve an inherited Meta or solve any field types here.
+        let Some(ClassFieldDefinition::NestedClass { definition }) =
+            field_definition(model.index(), "Meta")
+        else {
+            return DjangoDefaultRelatedName::Implicit;
+        };
+        let Binding::ClassDef(meta_idx, _) = bindings.get(*definition) else {
+            return DjangoDefaultRelatedName::Implicit;
+        };
+        let BindingClass::ClassDef(meta) = bindings.get(*meta_idx) else {
+            return DjangoDefaultRelatedName::Implicit;
+        };
+
+        let default_name = match field_definition(meta.def_index, "default_related_name") {
+            None
+            | Some(
+                ClassFieldDefinition::DeclaredByAnnotation { .. }
+                | ClassFieldDefinition::DefinedInMethod { .. },
+            ) => return DjangoDefaultRelatedName::Implicit,
+            Some(ClassFieldDefinition::AssignedInBody { value, .. }) => match value.as_ref() {
+                ExprOrBinding::Expr(Expr::NoneLiteral(_)) => {
+                    return DjangoDefaultRelatedName::Implicit;
+                }
+                ExprOrBinding::Expr(Expr::StringLiteral(lit)) if lit.value.is_empty() => {
+                    return DjangoDefaultRelatedName::Implicit;
+                }
+                ExprOrBinding::Expr(Expr::StringLiteral(lit)) => lit.value.to_str(),
+                _ => return DjangoDefaultRelatedName::Suppressed,
+            },
+            // A join of differing assignments doesn't retain a definite initializer.
+            Some(_) => return DjangoDefaultRelatedName::Suppressed,
+        };
+
+        match field_definition(meta.def_index, "abstract") {
+            None
+            | Some(
+                ClassFieldDefinition::DeclaredByAnnotation { .. }
+                | ClassFieldDefinition::DefinedInMethod { .. },
+            ) => DjangoDefaultRelatedName::Literal(default_name),
+            Some(ClassFieldDefinition::AssignedInBody { value, .. }) if matches!(value.as_ref(), ExprOrBinding::Expr(Expr::BooleanLiteral(lit)) if !lit.value) => {
+                DjangoDefaultRelatedName::Literal(default_name)
+            }
+            _ => DjangoDefaultRelatedName::Suppressed,
+        }
+    }
+
     fn django_related_name(
         &self,
         call_expr: &ExprCall,
         source_class: &Class,
         relation_kind: DjangoRelationKind,
-        default_related_name: &DjangoDefaultRelatedName,
+        default_related_name: &DjangoDefaultRelatedName<'_>,
     ) -> Option<Name> {
         let explicit_keyword = find_keyword(call_expr, &RELATED_NAME);
         match explicit_keyword {

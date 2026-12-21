@@ -1124,12 +1124,9 @@ assert_type(author.fixed_items, RelatedManager[AbstractFixed])
 );
 
 django_testcase!(
-    bug = "Conditional Meta options are ignored",
     test_meta_default_related_name_conditional_options,
     r#"
 from django.db import models
-from django.db.models.fields.related_descriptors import RelatedManager
-from typing import assert_type
 
 
 def special_edition() -> bool:
@@ -1158,8 +1155,8 @@ class Draft(models.Model):
             abstract = True
 
 
-assert_type(Author().editions, RelatedManager[Edition])
-assert_type(Author().drafts, RelatedManager[Draft])
+Author().editions  # E: `Author` has no attribute `editions`
+Author().drafts  # E: `Author` has no attribute `drafts`
 Author().edition_set  # E: `Author` has no attribute `edition_set`
 Author().draft_set  # E: `Author` has no attribute `draft_set`
 "#,

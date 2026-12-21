@@ -106,7 +106,6 @@ use crate::binding::bindings::Bindings;
 use crate::binding::bindings::InitializationStatus;
 use crate::binding::bindings::UnsetNodeId;
 use crate::binding::classmethod::MethodReceiverKind;
-use crate::binding::django::DjangoDefaultRelatedName;
 use crate::binding::django::DjangoFieldInfo;
 use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowingSubject;
@@ -4579,7 +4578,6 @@ pub(crate) struct BindingDjangoRelations {
 pub(crate) struct DjangoRelationClass {
     pub(crate) class_idx: Idx<KeyClass>,
     pub(crate) fields: Box<[Idx<KeyClassField>]>,
-    pub(crate) default_related_name: DjangoDefaultRelatedName,
 }
 
 impl DisplayWith<Bindings> for BindingDjangoRelations {
