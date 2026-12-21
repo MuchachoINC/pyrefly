@@ -1366,23 +1366,38 @@ fn test_reference_code_lens_does_not_block_interactive_references() {
     wait_for_dispatch(interactive.id().to_string());
     interaction.client.cancel_request(canceled.id());
     interaction.client.cancel_request(first.id());
-    // Cancellations are answered when they arrive, even for the running first lens.
-    canceled
-        .expect_response_error_code(ErrorCode::RequestCanceled as i32)
-        .unwrap();
-    first
-        .expect_response_error_code(ErrorCode::RequestCanceled as i32)
-        .unwrap();
-    // Interactive references must finish while the first lens is still blocked.
+    // Cancellations are answered when they arrive, even for the running first lens, and
+    // interactive references must finish while the first lens is still blocked. The client
+    // discards responses it is not waiting for, so wait for these in any order.
+    let ids = [canceled.id(), first.id(), interactive.id()];
+    let mut responses = HashMap::new();
+    while responses.len() < ids.len() {
+        interaction
+            .client
+            .expect_message("Cancellations and references", |message| match message {
+                Message::Response(response) if ids.contains(&&response.id) => {
+                    responses.insert(response.id.clone(), response);
+                    Some(Ok(()))
+                }
+                _ => None,
+            })
+            .unwrap();
+    }
+    for id in [canceled.id(), first.id()] {
+        assert_eq!(
+            responses[id].error.as_ref().map(|error| error.code),
+            Some(ErrorCode::RequestCanceled as i32)
+        );
+    }
+    let locations: Vec<Location> =
+        serde_json::from_value(responses.remove(interactive.id()).unwrap().result.unwrap())
+            .unwrap();
+    assert!(
+        locations
+            .iter()
+            .any(|location| location.uri == external_uri)
+    );
     assert_eq!(calls.recv_timeout(timeout).unwrap(), "symbols.run");
-    interactive
-        .expect_response_with(|locations| {
-            locations
-                .unwrap()
-                .iter()
-                .any(|location| location.uri == external_uri)
-        })
-        .unwrap();
     interaction
         .client
         .send_request::<RenameRequest>(json!({
