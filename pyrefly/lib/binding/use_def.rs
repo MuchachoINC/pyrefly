@@ -88,7 +88,7 @@ enum Step<'a> {
     /// key, an earlier import of it under the same name, gives it.
     EndThen(Idx<Key>),
     /// The key is a definition, an import under another name, whose module also has the submodules
-    /// that the imports from this other key back load (see `Bindings::submodule_imports`).
+    /// that the imports from this other key back load (see `submodule_imports`).
     EndThenSubmodules(Idx<Key>),
 }
 
@@ -295,45 +295,6 @@ impl Bindings {
             | Binding::BranchEnd(..)
             | Binding::FunctoolsWrapperMutation(..) => Step::End,
         }
-    }
-
-    /// Calls `end` at each import that loads a submodule, such as `import a.b`, among `start` and
-    /// the earlier imports of the module that it links to, nearest first. A plain `import a` loads
-    /// none, and passes on to its own earlier import.
-    fn submodule_imports(
-        &self,
-        start: Idx<Key>,
-        end: &mut impl FnMut(Idx<Key>) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
-        let mut pending = vec![start];
-        let mut seen = SmallSet::new();
-        while let Some(idx) = pending.pop() {
-            if !seen.insert(idx) {
-                continue;
-            }
-            match self.get(idx) {
-                Binding::Module(module) => {
-                    if module.0.as_str().contains('.') {
-                        end(idx)?;
-                    }
-                    pending.extend(module.2);
-                }
-                Binding::Phi(_, branches, _) => {
-                    pending.extend(branches.iter().rev().map(|branch| branch.value_key));
-                }
-                Binding::LoopPhi(phi) => {
-                    pending.extend(
-                        phi.branches
-                            .iter()
-                            .rev()
-                            .filter(|branch| **branch != phi.entering),
-                    );
-                    pending.push(phi.entering);
-                }
-                binding => pending.extend(binding.forward_target()),
-            }
-        }
-        ControlFlow::Continue(())
     }
 
     /// A listing of every name read of the module, in source order, with the definitions that
@@ -575,7 +536,7 @@ impl<'a> UseDefWalk<'a> {
                 }
                 Step::EndThenSubmodules(earlier) => {
                     end(current)?;
-                    bindings.submodule_imports(earlier, &mut end)?;
+                    submodule_imports(|idx| Some(bindings.get(idx)), earlier, &mut end)?;
                 }
                 Step::Join(branches) => {
                     if self.seen.insert(current) {
@@ -681,6 +642,49 @@ impl<'a> UseDefWalk<'a> {
     pub(crate) fn recorded_chain_keys(&self) -> usize {
         self.chain_ends.len()
     }
+}
+
+/// Calls `end` at each import that loads a submodule, such as `import a.b`, among `start` and the
+/// earlier imports of the module that it links to, nearest first, where `binding` gives each key's
+/// binding, and the search passes no key that `binding` has none for. A plain `import a` loads
+/// none, and passes on to its own earlier import. These are the imports whose submodules a binding
+/// of the module under another name, such as `import a as c` after them, has: the use-def walk
+/// takes them as reaching `c`, and the binder counts them as used where `c` is.
+pub(crate) fn submodule_imports<'b>(
+    binding: impl Fn(Idx<Key>) -> Option<&'b Binding>,
+    start: Idx<Key>,
+    end: &mut impl FnMut(Idx<Key>) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    let mut pending = vec![start];
+    let mut seen = SmallSet::new();
+    while let Some(idx) = pending.pop() {
+        if !seen.insert(idx) {
+            continue;
+        }
+        match binding(idx) {
+            Some(Binding::Module(module)) => {
+                if module.0.as_str().contains('.') {
+                    end(idx)?;
+                }
+                pending.extend(module.2);
+            }
+            Some(Binding::Phi(_, branches, _)) => {
+                pending.extend(branches.iter().rev().map(|branch| branch.value_key));
+            }
+            Some(Binding::LoopPhi(phi)) => {
+                pending.extend(
+                    phi.branches
+                        .iter()
+                        .rev()
+                        .filter(|branch| **branch != phi.entering),
+                );
+                pending.push(phi.entering);
+            }
+            Some(binding) => pending.extend(binding.forward_target()),
+            None => {}
+        }
+    }
+    ControlFlow::Continue(())
 }
 
 /// Sorts `definitions` in source order, without duplicates.

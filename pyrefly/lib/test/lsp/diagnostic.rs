@@ -609,3 +609,41 @@ from math import tau as my_tau
     let report = get_unused_import_diagnostics(&state, handle);
     assert_eq!(report, "Import `my_tau` may be unused");
 }
+
+// `import os as o` after `import os.path` binds `o` to the module, with the submodule that
+// `import os.path` loaded, so a use of `o` needs that import too.
+#[test]
+fn test_submodule_import_used_through_an_import_under_another_name() {
+    let code = r#"
+import os.path
+import os as o
+
+def check_exists(path: str) -> bool:
+    return o.path.exists(path)
+"#;
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, true);
+    let report = get_unused_import_diagnostics(&state, handles.get("main").unwrap());
+    assert_eq!(report, "No unused imports");
+}
+
+// A plain import gives an import under another name nothing, so it stays unused, also when an
+// import of a submodule before it is used, and an import of the same name uses it.
+#[test]
+fn test_plain_import_unused_through_an_import_under_another_name() {
+    for (code, expected) in [
+        (
+            "import typing\nimport typing as t\nt.Any\n",
+            "Import `typing` may be unused",
+        ),
+        (
+            "import os.path\nimport os\nimport os as o\no.path\n",
+            "Import `os` may be unused",
+        ),
+        ("import os\nimport os.path\nos\n", "No unused imports"),
+        ("import os\nimport os\nos.getcwd()\n", "No unused imports"),
+    ] {
+        let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, true);
+        let report = get_unused_import_diagnostics(&state, handles.get("main").unwrap());
+        assert_eq!(report, expected, "{code}");
+    }
+}

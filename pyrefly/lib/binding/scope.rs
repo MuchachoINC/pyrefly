@@ -5818,6 +5818,24 @@ impl Scopes {
         }
     }
 
+    /// The ranges of the names that the module's used imports bind.
+    pub(crate) fn used_module_imports(&self) -> impl Iterator<Item = TextRange> + '_ {
+        self.imports
+            .values()
+            .filter(|usage| usage.used)
+            .map(|usage| usage.range)
+    }
+
+    /// Marks the module's import of `name` at `range` as used, if it is the import of `name` that
+    /// the module tracks.
+    pub(crate) fn mark_module_import_used_at(&mut self, name: &Name, range: TextRange) {
+        if let Some(usage) = self.imports.get_mut(name)
+            && usage.range == range
+        {
+            usage.used = true;
+        }
+    }
+
     pub(crate) fn mark_import_used(&mut self, name: Hashed<&Name>) {
         if let Some(info) = self.imports.get_mut_hashed(name) {
             info.used = true;

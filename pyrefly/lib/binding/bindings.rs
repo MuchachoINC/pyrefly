@@ -11,6 +11,7 @@ use std::fmt::Debug;
 use std::fmt::Display;
 use std::iter;
 use std::mem;
+use std::ops::ControlFlow;
 use std::slice;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -169,6 +170,7 @@ use crate::binding::shape_type::ShapeDeclarations;
 use crate::binding::shape_type::TypeParameterBound;
 use crate::binding::stmt::LoopMentions;
 use crate::binding::table::TableKeyed;
+use crate::binding::use_def::submodule_imports;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
 use crate::error::style::ErrorStyle;
@@ -1607,6 +1609,7 @@ impl Bindings {
             builder.record_used_imports_from_dunder_all_names(exported_names.iter());
         }
 
+        builder.mark_submodule_imports_used();
         let unused_imports = builder.scopes.take_unused_imports();
         builder.record_unused_imports(unused_imports);
         let labels = builder.scopes.take_labels().into_boxed_slice();
@@ -2033,6 +2036,40 @@ impl<'a> BindingsBuilder<'a> {
     ) {
         self.lambda_yield_keys
             .push((range, yield_keys, yield_from_keys));
+    }
+
+    /// Marks as used the imports whose submodules a used import of their module under another name
+    /// has: after `import a.b` and `import a as c`, a use of `c` uses `import a.b` too, which `c.b`
+    /// needs.
+    fn mark_submodule_imports_used(&mut self) {
+        let mut submodules = Vec::new();
+        for range in self.scopes.used_module_imports() {
+            let key = Key::Definition(ShortIdentifier::from_text_range(range));
+            if let Some(idx) = self.table.get::<Key>().0.key_to_idx(&key)
+                && let Some(Binding::Module(module)) = self.idx_to_binding(idx)
+                && let Some(earlier) = module.2
+            {
+                // The module's flow is complete, so every value that a link leads to is bound. A
+                // value that is not is passed over, and the imports before it are not marked.
+                let binding = |idx| {
+                    let binding = self.idx_to_binding(idx);
+                    debug_assert!(
+                        binding.is_some(),
+                        "a link to an earlier import leads to a value with no binding"
+                    );
+                    binding
+                };
+                let _ = submodule_imports(binding, earlier, &mut |idx| {
+                    if let Key::Import(import) = self.idx_to_key(idx) {
+                        submodules.push((import.0.clone(), import.1));
+                    }
+                    ControlFlow::Continue(())
+                });
+            }
+        }
+        for (name, range) in submodules {
+            self.scopes.mark_module_import_used_at(&name, range);
+        }
     }
 
     fn record_used_imports_from_dunder_all_names<T>(&mut self, dunder_all_names: T)
