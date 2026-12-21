@@ -91,7 +91,7 @@ jobs:
             }
 
             // SCIP issues: tag Danny
-            if (text.includes('scip')) {
+            if (text.includes('scip') && !text.includes('scipy')) {
               try {
                 await github.rest.issues.createComment({
                   owner: context.repo.owner,
