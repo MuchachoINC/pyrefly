@@ -653,8 +653,8 @@ impl<'a> BindingsBuilder<'a> {
     /// target is assigned after its first read if its value at that read is not its value now. This
     /// leaves it to the binder to decide where each walrus assigns: in this scope from a
     /// comprehension or a lambda's defaults, but not from a lambda's body. A traversal of `expr`
-    /// finds the first read: it does not reach the defaults of a lambda, but it reaches every read
-    /// that narrowing tests.
+    /// finds the first read, and it reaches every read that narrowing tests. A read in a lambda's
+    /// defaults counts too, as one in a call's arguments does, though it tests nothing.
     fn names_written_after_read(&mut self, expr: &Expr, walruses: usize) -> SmallSet<Name> {
         fn first_reads<'e>(expr: &'e Expr, reads: &mut SmallMap<Name, &'e ExprName>) {
             if let Expr::Name(x) = expr

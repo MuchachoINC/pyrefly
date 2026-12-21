@@ -234,6 +234,11 @@ fn test_fixture_static_call_mixed_args() {
     check_fixture("static_call_mixed_args");
 }
 
+#[test]
+fn test_fixture_lambda_default() {
+    check_fixture("lambda_default");
+}
+
 // ---------------------------------------------------------------------------
 // Property-based unit tests
 // ---------------------------------------------------------------------------

@@ -1817,6 +1817,23 @@ def f(some_condition: bool):
         assert!(unused.is_empty());
     }
 
+    // An error in a multi-line f-string in a lambda default is reported on the string's first line.
+    #[test]
+    fn test_used_ignore_multiline_fstring_in_lambda_default() {
+        let contents = r#"
+def f(some_condition: bool):
+    if some_condition:
+        foo = 1
+    # pyrefly: ignore[unbound-name]
+    bar = lambda p=f"""The result is:
+{foo}""": p
+"#;
+        let (errors, _tdir) = get_errors(contents);
+        let collected = errors.collect_errors();
+        let unused = errors.collect_unused_ignore_errors(&collected);
+        assert!(unused.is_empty());
+    }
+
     #[test]
     fn test_invalid_ignore_plain_collection() {
         let (errors, _tdir) = get_errors("x = 1  # pyrefly: ignoree\n");

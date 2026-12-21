@@ -3778,3 +3778,58 @@ main.py:6:     return renamed
 "#,
     );
 }
+
+// A lambda's defaults are evaluated where the lambda is created, so their reads of a name are its
+// references there.
+#[test]
+fn test_rename_a_name_read_in_a_lambda_default() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[("main.py", "foo = 1\nf = lambda p=foo: p\nprint(foo)\n")],
+            "foo"
+        ),
+        r#"From main.py:1:1, main.py:2:14, main.py:3:7:
+main.py:1: renamed = 1
+main.py:2: f = lambda p=renamed: p
+main.py:3: print(renamed)
+"#,
+    );
+}
+
+// An attribute access in a lambda default is a reference of the attribute.
+#[test]
+fn test_rename_an_attribute_read_in_a_lambda_default() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[(
+                "main.py",
+                "class C:\n    bar: int = 1\nfoo = C()\nf = lambda p=foo.bar: p\nprint(foo.bar)\n",
+            )],
+            "bar"
+        ),
+        r#"From main.py:2:5, main.py:4:18, main.py:5:11:
+main.py:2:     renamed: int = 1
+main.py:4: f = lambda p=foo.renamed: p
+main.py:5: print(foo.renamed)
+"#,
+    );
+}
+
+// A keyword argument of a call in a lambda default is a reference of the parameter.
+#[test]
+fn test_rename_a_parameter_passed_by_keyword_in_a_lambda_default() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[(
+                "main.py",
+                "def foo(bar: int) -> int:\n    return bar\nf = lambda p=foo(bar=1): p\n",
+            )],
+            "bar"
+        ),
+        r#"From main.py:1:9, main.py:2:12, main.py:3:18:
+main.py:1: def foo(renamed: int) -> int:
+main.py:2:     return renamed
+main.py:3: f = lambda p=foo(renamed=1): p
+"#,
+    );
+}

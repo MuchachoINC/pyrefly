@@ -766,6 +766,8 @@ impl Ast {
 
 #[cfg(test)]
 mod tests {
+    use pyrefly_util::visit::VisitMut;
+
     use super::*;
 
     fn parse_expr_stmt(code: &str) -> Expr {
@@ -775,6 +777,37 @@ mod tests {
             Some(Stmt::Expr(stmt)) => *stmt.value,
             other => panic!("expected an expression statement, got {other:?}"),
         }
+    }
+
+    // `recurse` and `recurse_mut` visit the same expressions of a function's parameters and of a
+    // lambda, in the same order: each parameter's annotation and then its default, and a lambda's
+    // body last.
+    #[test]
+    fn parameters_recurse_and_recurse_mut_agree() {
+        let code = "def f(a: A = u, /, b: B = v, *args: C, c: D = w, **kwargs: E) -> None: ...\ng = lambda a=x, *, b=y: z\n";
+        let (mut module, errors, _) = Ast::parse(code, PySourceType::Python);
+        assert!(errors.is_empty(), "unexpected parse errors in {code:?}");
+        let text = |range: TextRange| code[range].to_owned();
+        let [Stmt::FunctionDef(function), Stmt::Assign(assign)] = module.body.as_mut_slice() else {
+            panic!("expected a function and an assignment");
+        };
+        let mut shared = Vec::new();
+        function
+            .parameters
+            .recurse(&mut |x: &Expr| shared.push(text(x.range())));
+        let mut mutable = Vec::new();
+        function
+            .parameters
+            .recurse_mut(&mut |x: &mut Expr| mutable.push(text(x.range())));
+        assert_eq!(shared, ["A", "u", "B", "v", "C", "D", "w", "E"]);
+        assert_eq!(mutable, shared);
+        let lambda = assign.value.as_mut();
+        let mut shared = Vec::new();
+        lambda.recurse(&mut |x: &Expr| shared.push(text(x.range())));
+        let mut mutable = Vec::new();
+        lambda.recurse_mut(&mut |x: &mut Expr| mutable.push(text(x.range())));
+        assert_eq!(shared, ["x", "y", "z"]);
+        assert_eq!(mutable, shared);
     }
 
     #[test]

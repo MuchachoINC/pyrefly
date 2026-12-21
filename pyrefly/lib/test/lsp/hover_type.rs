@@ -956,3 +956,32 @@ fn hover_type_after_long_narrow_chain() {
     );
     assert!(report.contains("Hover Result: `C`"), "got: {report}");
 }
+
+// A call in a lambda default shows the chosen overload, as it does elsewhere.
+#[test]
+fn overloaded_function_in_lambda_default_test() {
+    let code = r#"
+from typing import overload
+
+@overload
+def over(a: int) -> int: ...
+@overload
+def over(a: str) -> str: ...
+def over(a: int | str) -> int | str:
+    return a
+
+g = lambda p=over(1): p
+#             ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+11 | g = lambda p=over(1): p
+                   ^
+Hover Result: `(a: int) -> int`
+"#
+        .trim(),
+        report.trim(),
+    );
+}

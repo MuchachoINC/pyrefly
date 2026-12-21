@@ -6475,3 +6475,32 @@ fn test_lambda_parameter_read_is_parameter() {
         .collect();
     assert_eq!(tokens, ["parameter", "parameter"]);
 }
+
+// The names in a lambda's defaults get their tokens, as in any other expression.
+#[test]
+fn lambda_default_test() {
+    let code = r#"
+foo = 1
+f = lambda p=foo: p
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 0, length: 3, text: foo
+token-type: variable, token-modifiers: [declaration]
+
+line: 2, column: 0, length: 1, text: f
+token-type: function, token-modifiers: [declaration]
+
+line: 2, column: 11, length: 1, text: p
+token-type: parameter, token-modifiers: [declaration]
+
+line: 2, column: 13, length: 3, text: foo
+token-type: variable
+
+line: 2, column: 18, length: 1, text: p
+token-type: parameter
+"#,
+    );
+}

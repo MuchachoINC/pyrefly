@@ -4912,6 +4912,32 @@ def disjunction(x: int | None, xs: list[int]) -> None:
 "#,
 );
 
+// A stored condition that assigns a name after reading it does not narrow the name's attributes,
+// since a test of one may have read the name's earlier value. A read in a lambda's defaults counts,
+// as one in a call's arguments does: both run where the condition does, here before the walrus.
+testcase!(
+    test_stored_condition_writes_a_name_read_in_a_lambda_default,
+    r#"
+from typing import assert_type
+class Box:
+    item: int | None
+def make_from(f: object) -> Box: ...
+def use(b: Box) -> bool: ...
+def read_in_call(b: Box) -> None:
+    ok = (b := make_from(use(b))) and b.item is not None
+    if ok:
+        assert_type(b.item, int | None)
+def read_in_lambda_default(b: Box) -> None:
+    ok = (b := make_from(lambda p=b: p)) and b.item is not None
+    if ok:
+        assert_type(b.item, int | None)
+def no_earlier_read(b: Box) -> None:
+    ok = (b := make_from(1)) and b.item is not None
+    if ok:
+        assert_type(b.item, int)
+"#,
+);
+
 // A stored condition narrows an attribute of a name as long as neither it nor the attributes before
 // it are written after the test, inside the condition or after it. It does not narrow an item,
 // which `del` can remove without binding the name again.

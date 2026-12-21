@@ -608,6 +608,20 @@ async def test_implicit_generators() -> None:
 "#,
 );
 
+// An `await` in a lambda default belongs to the enclosing scope, since a lambda cannot be async.
+testcase!(
+    test_implicit_async_generator_with_await_in_lambda_default,
+    r#"
+from typing import AsyncGenerator, assert_type
+
+async def g() -> int:
+    return 1
+
+async def f(xs: list[int]) -> None:
+    assert_type(((lambda p=await g(): p)() for _ in xs), AsyncGenerator[int, None])
+"#,
+);
+
 testcase!(
     test_async_generator_comprehension_with_nested_await,
     r#"

@@ -1856,3 +1856,26 @@ alias()
         report.trim(),
     );
 }
+
+// A call in a lambda default has signature help, as it does elsewhere.
+#[test]
+fn call_in_lambda_default_test() {
+    let code = r#"
+def foo(a: int) -> int: ...
+
+g = lambda p=foo(): p
+#                ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+4 | g = lambda p=foo(): p
+                     ^
+Signature Help Result: active=0
+- def foo(a: int) -> int: ..., parameters=[a: int], active parameter = 0
+"#
+        .trim(),
+        report.trim(),
+    );
+}
