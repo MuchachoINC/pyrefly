@@ -2523,6 +2523,51 @@ fn definition_lookup(c: &mut Criterion) {
     group.finish();
 }
 
+/// Building the def-use index of a module, which walks every name read of it once, over the long
+/// chains of `definition_lookup`, and over erroring code on them. The module is bound once, before
+/// the measurement, without solving it.
+fn def_use_index(c: &mut Criterion) {
+    let mut group = c.benchmark_group("def_use_index");
+    group.sample_size(10);
+    let narrows = "    if x is not None:\n        pass\n    print(x)\n";
+    for n in [1000, 5000, 10000] {
+        let shapes = [
+            ("narrows", format!("    x = g()\n{}", narrows.repeat(n))),
+            (
+                "attribute_writes",
+                format!(
+                    "    x = C()\n{}",
+                    (0..n)
+                        .map(|i| format!("    x.a = {i}\n    print(x)\n"))
+                        .collect::<String>()
+                ),
+            ),
+            ("unbound_narrows", narrows.repeat(n)),
+            (
+                "deleted_narrows",
+                format!("    x = g()\n    del x\n{}", narrows.repeat(n)),
+            ),
+            (
+                "attribute_deletes_between_narrows",
+                format!(
+                    "    x = C()\n{}",
+                    "    if x is not None:\n        pass\n    del x.a\n    print(x)\n".repeat(n)
+                ),
+            ),
+        ];
+        for (name, body) in shapes {
+            // Binding the module at registration would also bind it in every unrelated benchmark
+            // process.
+            let bench = LazyCell::new(|| UseDefBench::new(&use_def_module(&body)));
+            group.bench_function(format!("{name}_{n}"), |b| {
+                let bench = LazyCell::force(&bench);
+                b.iter(|| black_box(bench.index_every_read()))
+            });
+        }
+    }
+    group.finish();
+}
+
 /// Walking every name read of a module to the definitions that reach it, over generated modules
 /// that each stress one shape of the bindings. The module is bound once, before the measurement,
 /// without solving it.
@@ -2705,5 +2750,6 @@ criterion_group!(
     flow_merges,
     use_def_walk,
     definition_lookup,
+    def_use_index,
 );
 criterion_main!(benches);

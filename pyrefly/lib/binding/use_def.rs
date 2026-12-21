@@ -297,53 +297,55 @@ impl Bindings {
         }
     }
 
+    /// How a test listing describes the definition `idx`, or `None` for an import of a builtin:
+    /// its `line:column`, with its kind when it is not an assignment.
+    #[cfg(test)]
+    fn describe_definition(&self, idx: Idx<Key>) -> Option<String> {
+        let module = self.module();
+        let at = module.display_pos(self.idx_to_key(idx).range().start());
+        let described = match (self.idx_to_key(idx), self.get(idx)) {
+            (Key::Import(_), Binding::Import(import))
+                if import.module == ModuleName::builtins() =>
+            {
+                return None;
+            }
+            (Key::Import(_) | Key::ModuleAlias(_) | Key::OverlayImport(_), _) => {
+                format!("import {at}")
+            }
+            (Key::Definition(_), Binding::FunctionParameter(_)) => {
+                format!("parameter {at}")
+            }
+            (Key::Definition(_), Binding::Import(_) | Binding::Module(..)) => {
+                format!("import {at}")
+            }
+            (Key::Definition(_), Binding::LambdaParameter(..)) => "lambda parameter".to_owned(),
+            (Key::Definition(_), _) => at.to_string(),
+            (Key::Delete(_), _) => format!("del {at}"),
+            (Key::ImplicitGlobal(_), _) => "module attribute".to_owned(),
+            (Key::ComputedRead(_), _) | (Key::MutableCapture(_), Binding::Any(_)) => {
+                "no definition".to_owned()
+            }
+            (key, _) => module.display(key).to_string(),
+        };
+        Some(described)
+    }
+
     /// A listing of every name read of the module, in source order, with the definitions that
     /// reach it (`UseDefWalk::reaching_definitions`), for tests. Reads that only builtins reach
     /// are left out.
     #[cfg(test)]
     pub(crate) fn debug_use_def(&self) -> String {
         let module = self.module();
-        let pos = |idx: Idx<Key>| module.display_pos(self.idx_to_key(idx).range().start());
         let mut reads: Vec<ShortIdentifier> = self.reads().map(|(read, _)| read).collect();
         reads.sort_by_key(|read| read.range().start());
         let mut walk = self.use_def();
         let mut out = String::new();
         for read in reads {
-            let describe = |idx: &Idx<Key>| -> Option<String> {
-                let at = pos(*idx);
-                let described = match (self.idx_to_key(*idx), self.get(*idx)) {
-                    (Key::Import(_), Binding::Import(import))
-                        if import.module == ModuleName::builtins() =>
-                    {
-                        return None;
-                    }
-                    (Key::Import(_) | Key::ModuleAlias(_) | Key::OverlayImport(_), _) => {
-                        format!("import {at}")
-                    }
-                    (Key::Definition(_), Binding::FunctionParameter(_)) => {
-                        format!("parameter {at}")
-                    }
-                    (Key::Definition(_), Binding::Import(_) | Binding::Module(..)) => {
-                        format!("import {at}")
-                    }
-                    (Key::Definition(_), Binding::LambdaParameter(..)) => {
-                        "lambda parameter".to_owned()
-                    }
-                    (Key::Definition(_), _) => at.to_string(),
-                    (Key::Delete(_), _) => format!("del {at}"),
-                    (Key::ImplicitGlobal(_), _) => "module attribute".to_owned(),
-                    (Key::ComputedRead(_), _) | (Key::MutableCapture(_), Binding::Any(_)) => {
-                        "no definition".to_owned()
-                    }
-                    (key, _) => module.display(key).to_string(),
-                };
-                Some(described)
-            };
             let definitions: Vec<String> = walk
                 .reaching_definitions(read)
                 .expect("a read of the module")
                 .iter()
-                .filter_map(describe)
+                .filter_map(|idx| self.describe_definition(*idx))
                 .collect();
             if definitions.is_empty() {
                 continue;
@@ -356,6 +358,94 @@ impl Bindings {
             ));
         }
         out
+    }
+}
+
+impl Bindings {
+    /// The reads that each key of the module reaches (see `DefUseIndex`), from one walk over all
+    /// of the module's reads.
+    pub(crate) fn def_use_index(&self) -> DefUseIndex {
+        let mut walk = self.use_def();
+        let mut uses = Vec::new();
+        for (read, _) in self.reads() {
+            let definitions = walk
+                .reaching_definitions(read)
+                .expect("a read of the module");
+            uses.extend(definitions.iter().map(|definition| (*definition, read)));
+        }
+        uses.sort_unstable_by_key(|(definition, read)| (definition.idx(), read.range().start()));
+        // The count of each key's uses, at the index after the key's, summed into where the uses
+        // of each key start.
+        let mut counts = vec![0usize; self.keys::<Key>().len() + 1];
+        for (definition, _) in &uses {
+            counts[definition.idx() + 1] += 1;
+        }
+        let mut total = 0;
+        let starts = counts
+            .into_iter()
+            .map(|count| {
+                total += count;
+                u32::try_from(total).expect("a module has fewer than 2^32 uses")
+            })
+            .collect();
+        DefUseIndex {
+            starts,
+            reads: uses.into_iter().map(|(_, read)| read).collect(),
+        }
+    }
+
+    /// A listing of every definition of the module that a read reaches, in source order, with the
+    /// reads it reaches (`DefUseIndex::uses`), for tests. Imports of builtins are left out.
+    #[cfg(test)]
+    pub(crate) fn debug_def_use_index(&self) -> String {
+        let module = self.module();
+        let index = self.def_use_index();
+        let mut definitions: Vec<Idx<Key>> = self
+            .keys::<Key>()
+            .filter(|idx| !index.uses(*idx).is_empty())
+            .collect();
+        definitions.sort_by_key(|idx| (self.idx_to_key(*idx).range().start(), idx.idx()));
+        definitions
+            .into_iter()
+            .filter_map(|idx| {
+                let described = self.describe_definition(idx)?;
+                let uses: Vec<String> = index
+                    .uses(idx)
+                    .iter()
+                    .map(|read| module.display_pos(read.range().start()).to_string())
+                    .collect();
+                Some(format!(
+                    "{described} {}: {}\n",
+                    module.code_at(self.idx_to_key(idx).range()),
+                    uses.join(", ")
+                ))
+            })
+            .collect()
+    }
+}
+
+/// The inverse of `UseDefWalk::reaching_definitions` over every name read of a module: for each key
+/// of the module, the reads that it reaches, in source order. A key that ends no walk reaches none.
+/// Use-def chains go from a read to the definitions that reach it, as `UseDefWalk` walks them, and
+/// def-use chains go from a definition to the reads that it reaches, as this index holds them.
+///
+/// The reads are those of the binder's read table, with its semantics. A `del` of a name, and an
+/// augmented assignment to it, read the name too. A function defined in the name's scope reads it
+/// whenever it is called, so its reads are uses of every definition of the name in the scope. A
+/// lambda or a comprehension reads the name where it is created, as typing does: after
+/// `f = lambda: foo` and `foo += 1`, the lambda is not among the uses of the second definition, so
+/// a consumer that looks for definitions with no uses has to allow for lambdas created before them.
+pub(crate) struct DefUseIndex {
+    /// The reads that the key with index `i` reaches are `reads[starts[i]..starts[i + 1]]`.
+    starts: Box<[u32]>,
+    reads: Box<[ShortIdentifier]>,
+}
+
+impl DefUseIndex {
+    /// The reads that `definition` reaches, in source order.
+    pub(crate) fn uses(&self, definition: Idx<Key>) -> &[ShortIdentifier] {
+        let i = definition.idx();
+        &self.reads[self.starts[i] as usize..self.starts[i + 1] as usize]
     }
 }
 
@@ -761,6 +851,12 @@ impl UseDefBench {
     /// The number of name reads of the module.
     pub fn reads(&self) -> usize {
         self.0.reads().count()
+    }
+
+    /// Builds the module's def-use index, and returns how many uses it holds.
+    pub fn index_every_read(&self) -> usize {
+        let index = self.0.def_use_index();
+        self.0.keys::<Key>().map(|idx| index.uses(idx).len()).sum()
     }
 
     /// Walks every name read of the module to the definitions that reach it, and returns how many

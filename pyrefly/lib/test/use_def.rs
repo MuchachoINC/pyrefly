@@ -14,6 +14,7 @@ use std::ops::ControlFlow;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use ruff_text_size::Ranged;
 
+use crate::binding::binding::Key;
 use crate::binding::bindings::Bindings;
 use crate::binding::bindings::InitializationStatus;
 use crate::binding::use_def::UseDefWalk;
@@ -70,7 +71,46 @@ fn initialization(code: &str) -> String {
 }
 
 fn assert_use_def(code: &str, expected: &str) {
-    assert_eq!(use_def(code).trim(), expected.trim());
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, false);
+    let handle = handles.get("main").unwrap();
+    let answers = state.transaction().get_answers(handle).unwrap();
+    let bindings = answers.bindings();
+    assert_eq!(bindings.debug_use_def().trim(), expected.trim());
+    assert_index_inverts_the_walk(bindings);
+}
+
+/// Checks that each key of the module lists among its uses (`DefUseIndex::uses`), in source order,
+/// exactly the reads that it reaches (`UseDefWalk::reaching_definitions`).
+fn assert_index_inverts_the_walk(bindings: &Bindings) {
+    let index = bindings.def_use_index();
+    let mut walk = bindings.use_def();
+    let mut reached = Vec::new();
+    for (read, _) in bindings.reads() {
+        let definitions = walk.reaching_definitions(read).unwrap();
+        reached.extend(
+            definitions
+                .iter()
+                .map(|idx| (idx.idx(), read.range().start())),
+        );
+    }
+    let mut indexed = Vec::new();
+    for idx in bindings.keys::<Key>() {
+        let uses = index.uses(idx);
+        assert!(uses.is_sorted_by_key(|read| read.range().start()));
+        indexed.extend(uses.iter().map(|read| (idx.idx(), read.range().start())));
+    }
+    reached.sort();
+    assert_eq!(indexed, reached);
+}
+
+fn assert_def_use_index(code: &str, expected: &str) {
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, false);
+    let handle = handles.get("main").unwrap();
+    let answers = state.transaction().get_answers(handle).unwrap();
+    assert_eq!(
+        answers.bindings().debug_def_use_index().trim(),
+        expected.trim()
+    );
 }
 
 #[test]
@@ -1382,6 +1422,40 @@ os.getcwd()
 7:1 x: import 5:8, import 6:13
 11:1 y: import 8:8, import 10:13
 14:1 os: import 12:8, import 13:8
+"#,
+    );
+}
+
+// The index lists, for each definition, every read that it reaches: reads in nested functions,
+// lambdas and comprehensions, which see the definition after their scope is entered, reads in
+// strings that typing parses as annotations, the read of an augmented assignment's target and of a
+// `del` target, and a read of a name found nowhere, for its value computed in place of a definition.
+#[test]
+fn test_index_of_every_kind_of_read() {
+    assert_def_use_index(
+        r#"
+from typing import cast, TypeVar
+def f() -> None:
+    x = 1
+    def g() -> int:
+        return x
+    h = lambda: x
+    ys = [x for _ in range(3)]
+    y: "Foo" = cast("Foo", None)
+    T = TypeVar("T", bound="Foo")
+    z: list["Foo"] = []
+    x += 1
+    del x
+class Foo: ...
+print(bar)
+"#,
+        r#"
+import 2:20 cast: 9:16
+import 2:26 TypeVar: 10:9
+4:5 x: 6:16, 7:17, 8:11, 12:5
+12:5 x: 6:16, 13:9
+14:7 Foo: 9:9, 9:22, 10:29, 11:14
+no definition bar: 15:7
 "#,
     );
 }
