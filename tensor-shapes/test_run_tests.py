@@ -30,6 +30,8 @@ class ShapeTestSelectionTest(unittest.TestCase):
         ]
         buck = [
             "buck",
+            "--client-metadata",
+            "id=pyrefly_dev",
             "test",
             "pyrefly:pyrefly_library",
             "pyrefly:pyrefly_check_tests",

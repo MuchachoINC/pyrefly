@@ -108,12 +108,24 @@ def run_runtime_tests(buck: bool) -> None:
 
 def run_buck_rust_tests() -> None:
     print_step("Buck pyrefly_types shape tests")
-    run(["buck", "test", BUCK_TYPES_TARGET, "--", *TYPES_TEST_FILTERS])
+    run(
+        [
+            "buck",
+            "--client-metadata",
+            "id=pyrefly_dev",
+            "test",
+            BUCK_TYPES_TARGET,
+            "--",
+            *TYPES_TEST_FILTERS,
+        ]
+    )
     for test_filter in RUST_TEST_FILTERS:
         print_step(f"Buck Rust tests matching {test_filter}")
         run(
             [
                 "buck",
+                "--client-metadata",
+                "id=pyrefly_dev",
                 "test",
                 *BUCK_RUST_TARGETS,
                 "--",
