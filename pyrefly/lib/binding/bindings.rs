@@ -151,6 +151,7 @@ use crate::binding::narrow::NarrowOps;
 use crate::binding::pytest::PytestBindingInfo;
 use crate::binding::pytest::is_pytest_fixture_function;
 use crate::binding::raises::Op;
+use crate::binding::raises::Raise;
 use crate::binding::scope::Exportable;
 use crate::binding::scope::FlowIdx;
 use crate::binding::scope::FlowStyle;
@@ -3139,6 +3140,16 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             self.look_up_name_for_read(name, usage)
         };
+        // Only a source read can raise. Record its incoming state before a successful
+        // read marks the name initialized. Even a definite diagnostic doesn't end the path.
+        let evaluated_types = self.evaluated_types;
+        let record_unbound = |scopes: &mut Scopes| {
+            if occurrence.is_some()
+                && (usage.checks_initialization() || (evaluated_types && !usage.is_postponed()))
+            {
+                scopes.raise_point(Op::Expression(Raise::Certain));
+            }
+        };
         match name_read_info {
             NameReadInfo::Flow {
                 idx,
@@ -3169,6 +3180,9 @@ impl<'a> BindingsBuilder<'a> {
                     if status == InitializationStatus::Initialized {
                         initialized = status;
                     }
+                }
+                if initialized != InitializationStatus::Initialized {
+                    record_unbound(&mut self.scopes);
                 }
                 // A successful fallback read settles future reads, not the class slot.
                 if class_local_fallback.is_none()
@@ -3202,7 +3216,9 @@ impl<'a> BindingsBuilder<'a> {
                 if let Some(module) = implicit_import_module {
                     self.insert_implicit_import_binding(idx, module, name.key());
                 }
-                // NameReadInfo::Anywhere can only be Initialized or Uninitialized
+                if initialized != InitializationStatus::Initialized {
+                    record_unbound(&mut self.scopes);
+                }
                 if usage.checks_initialization()
                     && initialized == InitializationStatus::Uninitialized
                 {
@@ -3239,7 +3255,10 @@ impl<'a> BindingsBuilder<'a> {
                     class_local_fallback: None,
                 }
             }
-            NameReadInfo::NotFound => NameLookupResult::NotFound,
+            NameReadInfo::NotFound => {
+                record_unbound(&mut self.scopes);
+                NameLookupResult::NotFound
+            }
         }
     }
 

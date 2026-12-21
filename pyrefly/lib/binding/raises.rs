@@ -205,8 +205,8 @@ pub(crate) fn raise_flags(e: &Expr) -> RaiseFlags {
             }
         },
         Expr::Name(x) => match x.ctx {
-            // Diagnose unbound names at the use. For flow, assume the operation succeeds:
-            // an unbound name does not send a path to a handler or cut off later operations.
+            // The lookup itself records a possible raise if the name may be unset.
+            // Testing the truth of the result is a separate operation.
             ExprContext::Load => RaiseFlags::value(Raise::Never),
             ExprContext::Del => RaiseFlags::CONSTANT,
             // Storing a name in a function or a module cannot raise. A class body stores a name in
@@ -294,9 +294,8 @@ pub(crate) fn pattern_may_raise(x: &Pattern) -> bool {
 }
 
 /// An operation that may raise where it runs, which `Scopes::raise_point` records for the `try`
-/// statements whose blocks see the state there. An `except` clause that only operations that do
-/// not record a point reach is dead: it does not see the writes before them, and the code after
-/// the `try` statement does not see its writes.
+/// statements whose blocks see the state there. With no recorded points, the `except` clauses
+/// start with the bindings from the start of the `try` statement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
     /// An expression's own operation, once its operands are evaluated (see `raise_flags`, and

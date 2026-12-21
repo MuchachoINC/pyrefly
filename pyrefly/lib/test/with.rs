@@ -2813,8 +2813,8 @@ def handler_target_deleted_through_finally(more: Callable[[], bool], first: Call
                         print(x)  # E: `x` may be uninitialized
                         continue
         except Exception:
-            print(x)
-        print(x)
+            print(x)  # E: `x` may be uninitialized
+        print(x)  # E: `x` may be uninitialized
 
 def raised_in_else(step: Callable[[], None]) -> None:
     x = 14

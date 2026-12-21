@@ -833,7 +833,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Execute through the expr, ensuring every name has a binding.
     /// Bind the expression `x`, and record the raise point of its own operation (see
-    /// `operation_raise`). An annotation whose evaluation is postponed raises nothing here.
+    /// `raise_flags`). An annotation whose evaluation is postponed raises nothing here.
     pub(crate) fn ensure_expr(&mut self, x: &mut Expr, usage: &mut Usage) {
         let raise = if !usage.is_postponed() && self.scopes.in_raise_region() {
             raise_flags(x).operation
