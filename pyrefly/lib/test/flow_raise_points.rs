@@ -482,9 +482,11 @@ def f(flag: bool) -> int:
     assert_type(y, Literal[1, "fallback"])
     return y  # E: is not assignable to declared return type `int`
 
-def bare() -> None:
+def bare(flag: bool) -> None:
+    if flag:
+        x = 1
     try:
-        y = 1
+        y = x  # E: `x` may be uninitialized
     except:
         y = "fallback"
     assert_type(y, Literal[1, "fallback"])
@@ -751,7 +753,7 @@ def on_return_from_try_in_body() -> None:
                 state = 1
                 return
             except KeyError:
-                pass
+                pass  # E: This code is unreachable
     except Exception:
         assert_type(state, Literal[1] | None)
 "#,
@@ -1937,12 +1939,21 @@ fn env_writes_before_jumps() -> TestEnv {
                 for (i, construct) in kinds.iter().enumerate().rev() {
                     indent -= 4;
                     match construct {
-                        Construct::Except => writeln!(
-                            code,
-                            "{:indent$}except KeyError:\n{:indent$}    pass",
-                            "", ""
-                        )
-                        .unwrap(),
+                        Construct::Except => {
+                            let error = if i + 1 == kinds.len()
+                                && matches!(jump, Jump::Return | Jump::FallThrough)
+                            {
+                                "  # E: This code is unreachable"
+                            } else {
+                                ""
+                            };
+                            writeln!(
+                                code,
+                                "{:indent$}except KeyError:\n{:indent$}    pass{error}",
+                                "", ""
+                            )
+                            .unwrap();
+                        }
                         Construct::Finally => {
                             let error = if finally_body == FinallyBody::Delete {
                                 unset_error(&finally_runs[i])
@@ -2782,9 +2793,9 @@ def outer_with_loop(holder: Holder, items: list[int]) -> None:
 "#,
 );
 
-// A `finally` sees the handler even if the `try` body has no modeled raise points.
+// A handler for a constant assignment cannot contribute writes to the `finally` body.
 testcase!(
-    test_handler_without_raise_points_reaches_finally,
+    test_unreachable_handler_does_not_reach_finally,
     r#"
 from typing import Literal, assert_type
 
@@ -2795,10 +2806,10 @@ def f() -> None:
     try:
         state = 1
     except Exception:
-        state = 2
+        state = 2  # E: This code is unreachable
         run()
     finally:
-        assert_type(state, Literal[1, 2])
+        assert_type(state, Literal[1])
 "#,
 );
 

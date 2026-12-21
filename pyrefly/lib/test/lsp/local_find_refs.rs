@@ -733,7 +733,7 @@ fn synthetic_reference_regression_test() {
 foo = 3
 # ^
 try:
-  pass
+  int("1")
 except Exception:
   foo
 "#;

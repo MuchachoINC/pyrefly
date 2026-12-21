@@ -1885,7 +1885,7 @@ x1: tuple[type[Exception], ...] = (Exception1, Exception2)
 x2 = (Exception1, Exception2)
 
 try:
-    pass
+    int("1")
 except int as e1:  # E: Invalid exception class: `int` does not inherit from `BaseException`
     assert_type(e1, int)
 except int:  # E: Invalid exception class
@@ -1896,27 +1896,27 @@ except Exception as e2:
 # Each of the remaining clauses catches a subclass of `Exception`, so they need their
 # own `try` statements to stay reachable.
 try:
-    pass
+    int("1")
 except ExceptionGroup as e3:
     assert_type(e3, ExceptionGroup[Exception])
 
 try:
-    pass
+    int("1")
 except (Exception1, Exception2) as e4:
     assert_type(e4, Exception1 | Exception2)
 
 try:
-    pass
+    int("1")
 except Exception1 as e5:
     assert_type(e5, Exception1)
 
 try:
-    pass
+    int("1")
 except x1 as e6:
     assert_type(e6, Exception)
 
 try:
-    pass
+    int("1")
 except x2 as e7:
     assert_type(e7, Exception1 | Exception2)
 "#,
@@ -1934,7 +1934,7 @@ class Exception2(Exception): pass
 error_list = [Exception1, Exception2]
 dynamic_errors = tuple(error_list)
 try:
-    pass
+    int("1")
 except dynamic_errors as e1:
     assert_type(e1, Exception1 | Exception2)
 
@@ -1959,7 +1959,7 @@ from typing import assert_type
 errors: tuple[type[Exception], ...] = (TimeoutError,)
 errors += (ValueError,)
 try:
-    pass
+    int("1")
 except errors as e:
     assert_type(e, Exception | ValueError)
 "#,
@@ -1973,13 +1973,13 @@ from typing import assert_type
 errors: tuple[type[Exception], ...] = (TimeoutError,)
 errors2 = (KeyError,) + errors
 try:
-    pass
+    int("1")
 except errors2 as e:
     assert_type(e, Exception | KeyError)
 
 def f(errs: tuple[type[KeyError], *tuple[type[Exception], ...], type[ValueError]]) -> None:
     try:
-        pass
+        int("1")
     except errs as e:
         assert_type(e, Exception | KeyError | ValueError)
 "#,
@@ -1990,7 +1990,7 @@ testcase!(
     r#"
 def f[*Ts](*args: *Ts) -> None:
     try:
-        pass
+        int("1")
     except (ValueError, *args):  # E: Expected a type form, got instance of `Ts`
         pass
 "#,
@@ -2005,7 +2005,7 @@ from typing import assert_type
 EXTRA_ERRORS: tuple[type[Exception], ...] = (RuntimeError,) if sys.version_info < (3, 13) else ()
 
 try:
-    pass
+    int("1")
 except (ValueError, *EXTRA_ERRORS) as e:
     assert_type(e, ValueError | Exception)
 "#,
@@ -2045,18 +2045,101 @@ except* Exception1 as e5:
 "#,
 );
 
-// The handler is checked even when no operation in the body is expected to raise.
+// A simple load cannot raise for a constant or an initialized local. Global and builtin
+// lookups and stores into a class namespace can still fail.
 testcase!(
-    test_handler_of_body_without_raise_point_is_checked,
+    test_unreachable_handler_for_simple_loads,
     r#"
-from typing import assert_type
+from typing import Literal, assert_type
 
-try:
-    pass
-except Exception as e:
-    assert_type(e, Exception)
-    x: int = "s"  # E: is not assignable to `int`
-    undefined_name  # E: Could not find name `undefined_name`
+def literals() -> None:
+    try:
+        y = 1
+    except Exception:
+        y = "fallback"  # E: This code is unreachable
+    assert_type(y, Literal[1])
+
+def parameter(x: int) -> int:
+    try:
+        y = x
+    except:
+        pass  # E: This code is unreachable
+    return y
+
+def local() -> None:
+    x = 1
+    try:
+        y = x
+    except NameError:
+        y = 2  # E: This code is unreachable
+    assert_type(y, Literal[1])
+
+def deleted_by_closure() -> None:
+    x = 1
+    def clear() -> None:
+        nonlocal x
+        del x
+    clear()
+    try:
+        y = x
+    except NameError:
+        y = 2
+    assert_type(y, Literal[1, 2])
+
+def empty() -> None:
+    try:
+        pass
+    except Exception:
+        pass  # E: This code is unreachable
+
+def check_global() -> None:
+    try:
+        y = global_name
+    except NameError:
+        y = "fallback"
+    assert_type(y, int | Literal["fallback"])
+
+global_name = 1
+
+def builtin() -> None:
+    try:
+        _ = len
+    except NameError:
+        x: int = "s"  # E: is not assignable to `int`
+        undefined_name  # E: Could not find name `undefined_name`
+
+def outer(x: int) -> None:
+    def nested() -> None:
+        nonlocal x
+        try:
+            y = x
+        except NameError:
+            y = "fallback"
+        assert_type(y, int | Literal["fallback"])
+
+class Namespace:
+    try:
+        y = 1
+    except Exception:
+        y = 2
+    assert_type(y, Literal[1, 2])
+"#,
+);
+
+testcase!(
+    test_handler_after_caught_unbound_read,
+    r#"
+def f(flag: bool) -> int:
+    if flag:
+        x = 1
+    try:
+        _ = x  # E: `x` may be uninitialized
+    except NameError:
+        pass
+    try:
+        return x  # E: `x` may be uninitialized
+    except NameError:
+        return 0
 "#,
 );
 
@@ -2066,7 +2149,7 @@ testcase!(
     test_unreachable_except_after_base_exception,
     r#"
 try:
-    pass
+    int("1")
 except BaseException:
     pass
 except Exception:  # E: This `except` clause is unreachable, because an earlier clause already catches `BaseException`
@@ -2078,7 +2161,7 @@ testcase!(
     test_unreachable_except_subclass_of_earlier_clause,
     r#"
 try:
-    pass
+    int("1")
 except Exception:
     pass
 except ValueError:  # E: This `except` clause is unreachable, because an earlier clause already catches `Exception`
@@ -2094,7 +2177,7 @@ testcase!(
     test_reachable_except_clauses,
     r#"
 try:
-    pass
+    int("1")
 except ValueError:
     pass
 except TypeError:
@@ -2110,7 +2193,7 @@ testcase!(
     test_unreachable_bare_except_after_base_exception,
     r#"
 try:
-    pass
+    int("1")
 except BaseException:
     pass
 except:  # E: This `except` clause is unreachable, because an earlier clause already catches `BaseException`
@@ -2124,7 +2207,7 @@ testcase!(
     test_unreachable_except_tuple,
     r#"
 try:
-    pass
+    int("1")
 except (ValueError, TypeError):
     pass
 except (TypeError, ValueError):  # E: This `except` clause is unreachable, because earlier clauses already catch every exception it matches
@@ -2137,7 +2220,7 @@ except (KeyError, IndexError):  # E: This `except` clause is unreachable, becaus
 # A single class is dead once any one member of an earlier tuple catches it, and the blame
 # names that member rather than the whole clause, since each class is judged on its own.
 try:
-    pass
+    int("1")
 except (ValueError, TypeError):
     pass
 except ValueError:  # E: This `except` clause is unreachable, because an earlier clause already catches `ValueError`
@@ -2150,7 +2233,7 @@ testcase!(
     test_redundant_exception_class_in_except_tuple,
     r#"
 try:
-    pass
+    int("1")
 except ValueError:
     pass
 except (ValueError, TypeError):  # E: `ValueError` is already caught earlier in this `try` statement, so it never matches here
@@ -2162,7 +2245,7 @@ testcase!(
     test_redundant_exception_class_within_one_except_tuple,
     r#"
 try:
-    pass
+    int("1")
 except (Exception, ValueError):  # E: `ValueError` is already caught earlier in this `try` statement, so it never matches here
     pass
 "#,
@@ -2174,7 +2257,7 @@ testcase!(
     test_several_redundant_exception_classes_in_one_except_tuple,
     r#"
 try:
-    pass
+    int("1")
 except ValueError:
     pass
 except (ValueError, TypeError, KeyError, TypeError):  # E: `ValueError` is already caught # E: `TypeError` is already caught
@@ -2190,7 +2273,7 @@ testcase!(
     r#"
 def one(dynamic: type[Exception]) -> None:
     try:
-        pass
+        int("1")
     except dynamic:
         pass
     except ValueError:
@@ -2198,7 +2281,7 @@ def one(dynamic: type[Exception]) -> None:
 
 def unpacked(errors: tuple[type[Exception], ...]) -> None:
     try:
-        pass
+        int("1")
     except errors:
         pass
     except ValueError:
@@ -2206,7 +2289,7 @@ def unpacked(errors: tuple[type[Exception], ...]) -> None:
 
 def starred(errors: tuple[type[Exception], ...]) -> None:
     try:
-        pass
+        int("1")
     except (*errors, KeyError):
         pass
     except ValueError:
@@ -2215,7 +2298,7 @@ def starred(errors: tuple[type[Exception], ...]) -> None:
 # The bound still covers this clause, so it is dead whichever subclass it holds.
 def covered(dynamic: type[Exception]) -> None:
     try:
-        pass
+        int("1")
     except Exception:
         pass
     except dynamic:  # E: This `except` clause is unreachable, because an earlier clause already catches `Exception`
@@ -2239,13 +2322,13 @@ f = flag()
 
 def as_sibling() -> None:
     try:
-        pass
+        int("1")
     except ((ValueError if f else TypeError), ValueError):
         pass
 
 def across_clauses() -> None:
     try:
-        pass
+        int("1")
     except (ValueError if f else TypeError):
         pass
     except ValueError:
@@ -2253,7 +2336,7 @@ def across_clauses() -> None:
 
 def all_alternatives_cover() -> None:
     try:
-        pass
+        int("1")
     except (Exception if f else BaseException):
         pass
     except ValueError:
@@ -2267,7 +2350,7 @@ testcase!(
     test_redundant_exception_class_across_except_tuples,
     r#"
 try:
-    pass
+    int("1")
 except (ValueError, KeyError):
     pass
 except (ValueError, TypeError):  # E: `ValueError` is already caught earlier in this `try` statement, so it never matches here
@@ -2283,7 +2366,7 @@ testcase!(
 from typing import Any
 def f(unknown: Any) -> None:
     try:
-        pass
+        int("1")
     except (Exception, unknown, ValueError):
         pass
 "#,
@@ -2293,7 +2376,7 @@ testcase!(
     test_unreachable_except_star,
     r#"
 try:
-    pass
+    int("1")
 except* Exception:
     pass
 except* ValueError:  # E: This `except*` clause is unreachable, because an earlier clause already catches `Exception`
@@ -2309,7 +2392,7 @@ testcase!(
 from typing import Any
 def f(unknown: Any) -> None:
     try:
-        pass
+        int("1")
     except unknown:
         pass
     except ValueError:
@@ -2342,7 +2425,7 @@ from typing import assert_type, Literal
 try:
     x = 1
 except:
-    x = 2
+    x = 2  # E: This code is unreachable
 finally:
     x = 3
 
@@ -3070,7 +3153,7 @@ def name_not_assigned_in_finally(flag: bool) -> int:
     try:
         sent = 1
     except OSError:
-        return 2
+        return 2  # E: This code is unreachable
     finally:
         if flag:
             print(flag)
@@ -3141,7 +3224,7 @@ def handler_reraises() -> None:
 def raises_in_else(flag: bool) -> None:
     x = 1
     try:
-        pass
+        int("1")
     except ValueError:
         pass
     else:
@@ -4445,7 +4528,7 @@ testcase!(
     r#"
 # Used to crash, https://github.com/pyrefly-org/pyrefly/issues/766
 try:
-    pass
+    int("1")
 except as r: # E: Parse error: Expected one or more exception types
     pass
 "#,
@@ -5252,7 +5335,7 @@ import pytest
 
 def test_oops() -> None:
     try:
-        val = True
+        val = bool(1)
     except:
         pytest.fail("execution stops here")
     assert val, "oops"
@@ -6026,7 +6109,7 @@ def foo() -> NoReturn:
 
 def main() -> None:
     try:
-        node = 1
+        node = int("1")
     except Exception:
         foo()
     print(node)
@@ -6043,12 +6126,12 @@ def foo() -> NoReturn:
 
 def main(resolve: bool) -> None:
     try:
-        node = 1
+        node = int("1")
     except Exception as exc:
         foo()
     if resolve:
         try:
-            node = 2
+            node = int("2")
         except Exception:
             foo()
     print(node)
@@ -7070,7 +7153,7 @@ def through_try(c: bool) -> None:
     else:
         pass
     try:
-        x = 2
+        x = int("2")
     except ValueError:
         stop()
     print(x)

@@ -1581,7 +1581,7 @@ def after_try(xs: list[int]) -> None:
     for i in xs:
         x = i
     try:
-        pass
+        int("1")
     except ValueError:
         stop()
     print(x)  # E: `x` may be uninitialized
@@ -2361,7 +2361,7 @@ def f(x: int | None, e: type[Exception] | None) -> None:
             list(assert_type(x, int) for y in ys)
         def by_except() -> None:
             try:
-                pass
+                int("1")
             except assert_type(e, type[Exception]):
                 pass
         def shadowed(ys: list[str]) -> None:
@@ -3758,12 +3758,9 @@ class C:
 "#,
 );
 
-// In a class body's loop, the entry at the loop's head of a name unset entering the loop is not a
-// live value that a merge in the loop leaves a deletion's value out for: only the loop's back edges
-// give it one. Here they carry the values that the `except ... as` clause and the `del` deleted, so
-// the name is unset at the head, and after the loop, rather than without a value.
+// The unreachable handler cannot carry its exception target around the loop. A read
+// after the loop gets the global or the class assignment, never the exception.
 testcase!(
-    bug = "The exception target is deleted before the back edge, so x cannot be a ValueError.",
     test_class_body_loop_deleting_name_then_rebinding_under_test,
     r#"
 from typing import Literal, assert_type
@@ -3777,7 +3774,7 @@ class InFor:
         try:
             pass
         except ValueError as x:
-            pass
+            pass  # E: This code is unreachable
         if _e:
             del x  # E: `x` may be uninitialized
     if _e:
@@ -3788,19 +3785,19 @@ class InWhile:
         try:
             pass
         except ValueError as x:
-            pass
+            pass  # E: This code is unreachable
         if more():
             del x  # E: `x` may be uninitialized
     if more():
         x = 2
-    assert_type(x, Literal[1, 2] | ValueError)
+    assert_type(x, Literal[1, 2])
 
 class InFinally:
     for _e in [1]:
         try:
             pass
         except ValueError as x:
-            pass
+            pass  # E: This code is unreachable
         finally:
             if _e:
                 del x  # E: `x` may be uninitialized
@@ -3813,7 +3810,7 @@ class Nested:
             try:
                 pass
             except ValueError as x:
-                pass
+                pass  # E: This code is unreachable
             if _f:
                 del x  # E: `x` may be uninitialized
     if _e:
@@ -4114,7 +4111,7 @@ class Foo:
         for j in []:
             print(x)
         try:
-            pass
+            int("1")
         except ValueError as x:
             pass
     print(x)

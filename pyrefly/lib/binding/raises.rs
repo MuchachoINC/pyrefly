@@ -294,8 +294,8 @@ pub(crate) fn pattern_may_raise(x: &Pattern) -> bool {
 }
 
 /// An operation that may raise where it runs, which `Scopes::raise_point` records for the `try`
-/// statements whose blocks see the state there. With no recorded points, the `except` clauses
-/// start with the bindings from the start of the `try` statement.
+/// statements whose blocks see the state there. A lack of recorded points does not in
+/// general imply that the handler is unreachable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
     /// An expression's own operation, once its operands are evaluated (see `raise_flags`, and

@@ -811,7 +811,7 @@ def f(a: Old | None, b: type[Old], c: object) -> None:  # E: `Old` is deprecated
     if isinstance(c, Old):  # E: `Old` is deprecated
         pass
     try:
-        pass
+        int("1")
     except Exception as e:
         pass
     "#,

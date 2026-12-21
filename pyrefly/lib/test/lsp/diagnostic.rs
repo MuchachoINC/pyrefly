@@ -490,7 +490,7 @@ def unpacked_in_loop(rows):
 def except_in_loop(items):
     for _ in items:
         try:
-            pass
+            int("1")
         except Exception as caught:
             print(caught)
         caught = 1

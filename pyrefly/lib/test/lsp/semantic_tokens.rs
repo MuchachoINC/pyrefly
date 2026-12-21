@@ -1692,7 +1692,7 @@ token-type: method
 fn exception_handler_name_test() {
     let code = r#"
 try:
-    pass
+    {}[0]
 except Exception as e:
     e
 "#;
@@ -6353,7 +6353,7 @@ fn rebinding_target_declaration_test() {
     let code = r#"
 f = None
 with open("x") as f: ...
-try: ...
+try: {}[0]
 except Exception as f: ...
 match 1:
     case f: ...

@@ -434,7 +434,7 @@ else:
 finally:
     lazy import re  # E: lazy import not allowed inside try/except blocks
 try:
-    pass
+    int("1")
 except* ImportError:
     lazy from os import path  # E: lazy from ... import not allowed inside try/except blocks
 lazy import math

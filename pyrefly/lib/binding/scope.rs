@@ -868,7 +868,7 @@ fn nested_nonlocal_writes(
 pub(crate) enum TerminationKind {
     /// A `raise`, or a call that raises (e.g. `sys.exit()`).
     Raise,
-    /// A `return`, `break`, or `continue`.
+    /// A non-raising end of a path, such as a `return`, `break`, or `continue`.
     Jump,
     /// A statically-failing test, e.g. `assert sys.version_info >= (3, 12)`. It
     /// raises, but the code after it runs in other environments, so it is not
@@ -2152,7 +2152,6 @@ struct RaiseRegion {
 }
 
 /// How the `except` clauses' initial bindings differ from the start of the `try`.
-/// With no modeled raise points, the handlers still run from the entry state.
 pub(crate) struct HandlerStart(Vec<(NameId, Option<FlowInfo>)>);
 
 /// The values of the names where a `try` statement with a `finally` body may raise (see
@@ -3616,6 +3615,14 @@ impl Scopes {
                 .0
                 .get(name)
                 .is_some_and(|info| !matches!(info.style, StaticStyle::MutableCapture(_)))
+    }
+
+    /// A nested scope can delete a local through `nonlocal` without updating this scope's flow.
+    pub(crate) fn is_local_without_captured_writes(&self, name: &Name) -> bool {
+        let scope = self.current();
+        matches!(scope.kind, ScopeKind::Function(_) | ScopeKind::Method(_))
+            && scope.stat.0.contains_key(name)
+            && !scope.captured_writes.contains(name)
     }
 
     pub(crate) fn current_static_contains(&self, name: &Name) -> bool {
@@ -10453,10 +10460,11 @@ impl<'a> BindingsBuilder<'a> {
     /// The state the `except` clauses of the innermost `try` statement with raise points start
     /// from: the join of the states where its body may raise, keyed by `range`, as a delta from
     /// the start of the statement's fork, where the current flow is.
-    pub(crate) fn join_raise_points_for_handlers(&mut self, range: TextRange) -> HandlerStart {
-        let Some(values) = self.scopes.raise_values(RaisesOf::Handlers) else {
-            return HandlerStart(Vec::new());
-        };
+    pub(crate) fn join_raise_points_for_handlers(
+        &mut self,
+        range: TextRange,
+    ) -> Option<HandlerStart> {
+        let values = self.scopes.raise_values(RaisesOf::Handlers)?;
         let base = values.facts.clone();
         let mut paths = values.into_paths(&[]);
         // A path takes the key of the value that a name had at the start of the statement, for that
@@ -10476,7 +10484,7 @@ impl<'a> BindingsBuilder<'a> {
         let entries = scope.flow.take_since(mark);
         scope.flow.facts = PathFacts::default();
         self.record_raise_join_starts(&entries, mark, range);
-        HandlerStart(entries)
+        Some(HandlerStart(entries))
     }
 
     /// Finish an exhaustive fork (one that does not include the base flow),

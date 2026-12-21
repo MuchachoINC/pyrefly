@@ -120,6 +120,7 @@ use crate::binding::polars::polars_column_mutation;
 use crate::binding::raises::Op;
 use crate::binding::raises::Raise;
 use crate::binding::raises::condition_raises;
+use crate::binding::raises::is_literal;
 use crate::binding::raises::iteration_cannot_raise;
 use crate::binding::raises::raise_flags;
 use crate::binding::scope::FinallyWrites;
@@ -2764,6 +2765,27 @@ impl<'a> BindingsBuilder<'a> {
                 if let Some(fallbacks) = fallbacks {
                     self.scopes.enter_try_body(fallbacks);
                 }
+                // No recorded raise points alone is not proof: e.g. a global lookup or a
+                // store into a custom class namespace can still fail. For simple local
+                // loads, name lookup records a point whenever the name may be unset.
+                let simple_load = |e: &Expr| {
+                    is_literal(e)
+                        || matches!(e, Expr::Name(n) if self.scopes.is_local_without_captured_writes(&n.id))
+                };
+                let only_loads = has_handlers
+                    && x.body.iter().all(|stmt| match stmt {
+                        Stmt::Pass(_) => true,
+                        Stmt::Expr(x) => simple_load(&x.value),
+                        Stmt::Return(x) => x.value.as_deref().is_none_or(simple_load),
+                        Stmt::Assign(x) => {
+                            !self.scopes.in_class_body()
+                                && x.targets
+                                    .iter()
+                                    .all(|target| matches!(target, Expr::Name(_)))
+                                && simple_load(&x.value)
+                        }
+                        _ => false,
+                    });
                 self.stmts(x.body, parent);
                 self.scopes.finish_raise_region_body();
                 if has_handlers {
@@ -2772,7 +2794,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.stmts(x.orelse, parent);
                 self.finish_branch();
                 // The `except` clauses see the states where the body may raise.
-                let handler_start = x.handlers.first().map(|first| {
+                let handler_start = x.handlers.first().and_then(|first| {
                     self.join_raise_points_for_handlers(TextRange::empty(first.start()))
                 });
 
@@ -2783,6 +2805,8 @@ impl<'a> BindingsBuilder<'a> {
                     self.start_branch();
                     if let Some(start) = &handler_start {
                         self.scopes.start_handler(start);
+                    } else if only_loads {
+                        self.scopes.mark_flow_termination(TerminationKind::Jump);
                     }
                     let range = h.range();
                     let h = h.except_handler().unwrap(); // Only one variant for now

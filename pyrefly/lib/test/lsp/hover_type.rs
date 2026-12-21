@@ -831,7 +831,7 @@ Hover Result: `int`
 fn exception_handler_hover() {
     let code = r#"
 try:
-    pass
+    int("1")
 except ValueError as e:
 #                    ^
     pass

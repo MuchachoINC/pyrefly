@@ -138,7 +138,7 @@ greeting = hello_world()
 result = process_files(["/tmp", "/home"])"#;
 
     let try_except_code = r#"try:
-    pass
+    {}[0]
 except Exception as ex:
     pass"#;
 

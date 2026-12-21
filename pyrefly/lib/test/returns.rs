@@ -195,7 +195,7 @@ def f(b: bool) -> int:
     try:
         return 1
     except Exception:
-        return 2
+        return 2  # E: This code is unreachable
 "#,
 );
 

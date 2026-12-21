@@ -7709,7 +7709,7 @@ class InFor:
         for _f in []:
             print(x)
         try:
-            pass
+            int("1")
         except ValueError as x:
             pass
     if _e:
@@ -7732,7 +7732,7 @@ class InWhile:
         while more():
             print(x)
         try:
-            pass
+            int("1")
         except ValueError as x:
             pass
     if _e:
@@ -7744,7 +7744,7 @@ class Nested:
             for _f in []:
                 print(x)
             try:
-                pass
+                int("1")
             except ValueError as x:
                 pass
     if _e:
@@ -7756,7 +7756,7 @@ def control() -> None:
         for _f in []:
             print(x)  # E: `x` may be uninitialized
         try:
-            pass
+            int("1")
         except ValueError as x:
             pass
     if _e:

@@ -7518,11 +7518,11 @@ def sink(values):
 
 #[test]
 fn inline_variable_preserves_exception_rebinding() {
-    let code = "value = 1\nprint(value)\n#     ^\ntry:\n    pass\nexcept ValueError as value:\n    print(value)\n";
+    let code = "value = 1\nprint(value)\n#     ^\ntry:\n    int()\nexcept ValueError as value:\n    print(value)\n";
     let updated =
         apply_first_inline_variable_action(code).expect("expected inline variable action");
     let expected =
-        "print(1)\n#     ^\ntry:\n    pass\nexcept ValueError as value:\n    print(value)\n";
+        "print(1)\n#     ^\ntry:\n    int()\nexcept ValueError as value:\n    print(value)\n";
     assert_eq!(expected, updated);
 }
 
