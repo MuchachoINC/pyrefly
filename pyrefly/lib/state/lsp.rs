@@ -7423,8 +7423,8 @@ mod tests {
     use crate::state::lsp::attribute_symbol_kind_from_type;
     use crate::state::lsp::reduce_symbol_matches;
     use crate::state::state::Transaction;
-    use crate::test::python_env::PythonTestWorkspace;
     use crate::test::python_env::TestPackage;
+    use crate::test::venv::PythonTestWorkspace;
 
     fn symbol_match_with_path(
         score: i64,
@@ -7673,9 +7673,7 @@ mod tests {
         let venv = ws.create_venv(".venv");
         venv.install_editable(&pkg);
 
-        let result = Transaction::<'static>::get_editable_source_paths(&[venv
-            .site_packages()
-            .to_path_buf()]);
+        let result = Transaction::<'static>::get_editable_source_paths(&[venv.site_packages()]);
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0], pkg.project_root().to_path_buf());

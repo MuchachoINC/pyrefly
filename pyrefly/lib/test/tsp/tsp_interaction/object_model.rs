@@ -5,8 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-/// This file contains a new implementation of the tsp_interaction test suite that follows
-/// the same pattern as the LSP object model tests.
+//! In-process client and server for TSP interaction tests.
+
+use std::ffi::OsStr;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use std::thread::JoinHandle;
 use std::thread::{self};
 use std::time::Duration;
 
+use clap::Parser;
 use crossbeam_channel::RecvTimeoutError;
 use lsp_server::RequestId;
 use lsp_types::ExitNotification;
@@ -29,15 +31,14 @@ use pyrefly_util::telemetry::Telemetry;
 use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
 use serde_json::Value;
 
-use crate::commands::lsp::IndexingMode;
-use crate::commands::tsp::TspArgs;
-use crate::commands::tsp::run_tsp;
-use crate::lsp::non_wasm::connection::Connection;
-use crate::lsp::non_wasm::protocol::JsonRpcMessage;
-use crate::lsp::non_wasm::protocol::Message;
-use crate::lsp::non_wasm::protocol::Notification;
-use crate::lsp::non_wasm::protocol::Request;
-use crate::lsp::non_wasm::protocol::Response;
+use crate::server::Connection;
+use crate::server::JsonRpcMessage;
+use crate::server::Message;
+use crate::server::Notification;
+use crate::server::Request;
+use crate::server::Response;
+use crate::server::TspArgs;
+use crate::server::run_tsp;
 use crate::test::util::init_test;
 
 #[derive(Default)]
@@ -668,14 +669,15 @@ impl TspInteraction {
         let ((conn_server, server_reader), (conn_client, _client_reader)) = Connection::memory();
         let client_receiver = conn_client.channel_receiver().clone();
 
-        let args = TspArgs {
-            indexing_mode: IndexingMode::LazyBlocking,
-            workspace_indexing_limit: 0,
-            transport: "stdio".to_owned(),
-            config,
-        };
-
-        let args = args.clone();
+        let mut args = vec![
+            OsStr::new("pyrefly"),
+            OsStr::new("--indexing-mode=lazy-blocking"),
+            OsStr::new("--workspace-indexing-limit=0"),
+        ];
+        if let Some(path) = &config {
+            args.extend([OsStr::new("--config"), path.as_os_str()]);
+        }
+        let args = TspArgs::parse_from(args);
 
         let request_idx = Arc::new(Mutex::new(0));
 

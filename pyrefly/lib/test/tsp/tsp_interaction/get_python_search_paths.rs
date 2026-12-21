@@ -11,7 +11,7 @@ use lsp_server::RequestId;
 use lsp_types::Uri;
 use tempfile::TempDir;
 
-use crate::lsp::non_wasm::protocol::Response;
+use crate::server::Response;
 use crate::test::tsp::tsp_interaction::object_model::TspInteraction;
 use crate::test::tsp::tsp_interaction::object_model::get_current_snapshot;
 use crate::test::tsp::tsp_interaction::object_model::write_pyproject;

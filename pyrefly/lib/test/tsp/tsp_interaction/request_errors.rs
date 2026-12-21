@@ -13,8 +13,8 @@ use lsp_server::RequestId;
 use lsp_types::Uri;
 use tempfile::TempDir;
 
-use crate::lsp::non_wasm::protocol::Message;
-use crate::lsp::non_wasm::protocol::Request;
+use crate::server::Message;
+use crate::server::Request;
 use crate::test::tsp::tsp_interaction::object_model::TspInteraction;
 use crate::test::util::get_test_files_root;
 

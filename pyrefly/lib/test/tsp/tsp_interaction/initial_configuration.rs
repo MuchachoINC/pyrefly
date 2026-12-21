@@ -7,19 +7,20 @@
 
 //! Integration tests for requests that arrive before the initial `workspace/configuration` response.
 
+#![cfg(unix)]
+
 use lsp_server::ErrorCode;
 use lsp_types::Uri;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::lsp::non_wasm::protocol::Message;
-use crate::lsp::non_wasm::protocol::Response;
-use crate::test::python_env::TestVenv;
+use crate::server::Message;
+use crate::server::Response;
 use crate::test::tsp::tsp_interaction::object_model::InitializeSettings;
 use crate::test::tsp::tsp_interaction::object_model::TspInteraction;
 use crate::test::tsp::tsp_interaction::object_model::get_current_snapshot;
+use crate::test::venv::TestVenv;
 
-#[cfg(unix)]
 #[test]
 fn test_initial_configuration_blocks_tsp_requests() {
     let temp_dir = TempDir::new().unwrap();

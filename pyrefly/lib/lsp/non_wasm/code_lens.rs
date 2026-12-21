@@ -15,7 +15,7 @@ use serde_json::Value;
 /// A document batch for override lenses. Ranges use the specified editor version.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct OverrideCodeLensParams {
+pub struct OverrideCodeLensParams {
     pub(crate) text_document: VersionedTextDocumentIdentifier,
     pub(crate) ranges: Vec<Range>,
     /// The client handles `pyrefly/overrideCodeLens/refresh` notifications.
@@ -24,16 +24,16 @@ pub(crate) struct OverrideCodeLensParams {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct OverrideCodeLensTarget {
+pub struct OverrideCodeLensTarget {
     #[serde(flatten)]
-    pub(crate) location: Location,
-    pub(crate) name: String,
+    pub location: Location,
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct OverrideCodeLensTargets {
-    pub(crate) parents: Vec<OverrideCodeLensTarget>,
-    pub(crate) implementations: Vec<OverrideCodeLensTarget>,
+pub struct OverrideCodeLensTargets {
+    pub parents: Vec<OverrideCodeLensTarget>,
+    pub implementations: Vec<OverrideCodeLensTarget>,
 }
 
 /// Invalidates override lenses after the server updates its analysis.
@@ -47,7 +47,7 @@ impl lsp_types::Notification for OverrideCodeLensRefreshNotification {
         lsp_types::MessageDirection::ServerToClient;
 }
 
-pub(crate) enum OverrideCodeLensRequest {}
+pub enum OverrideCodeLensRequest {}
 
 impl lsp_types::Request for OverrideCodeLensRequest {
     type Params = OverrideCodeLensParams;

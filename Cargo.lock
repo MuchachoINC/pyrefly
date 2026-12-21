@@ -2312,14 +2312,12 @@ dependencies = [
  "percent-encoding",
  "pretty_assertions",
  "protobuf",
- "pyrefly_bench_harness",
  "pyrefly_build",
  "pyrefly_bundled",
  "pyrefly_config",
  "pyrefly_derive",
  "pyrefly_glean_schema",
  "pyrefly_graph",
- "pyrefly_lsp_test",
  "pyrefly_python",
  "pyrefly_step_slot",
  "pyrefly_tsp_types",
@@ -2357,9 +2355,18 @@ dependencies = [
 name = "pyrefly_bench_harness"
 version = "1.6.0-dev.5"
 dependencies = [
+ "clap",
+ "codspeed-criterion-compat",
+ "crossbeam-channel",
+ "gen-lsp-types",
+ "lsp-server",
  "pyrefly",
  "pyrefly_config",
+ "pyrefly_lsp_test",
  "pyrefly_util",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2466,13 +2473,18 @@ version = "1.6.0-dev.5"
 dependencies = [
  "anstream",
  "anyhow",
+ "clap",
  "crossbeam-channel",
  "gen-lsp-types",
+ "itertools 0.16.0",
  "lsp-server",
  "pretty_assertions",
  "pyrefly",
+ "pyrefly_tsp_types",
  "pyrefly_util",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

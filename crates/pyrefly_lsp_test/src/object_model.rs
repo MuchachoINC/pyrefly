@@ -69,20 +69,6 @@ use lsp_types::Uri;
 use lsp_types::WillRenameFilesRequest;
 use lsp_types::WorkspaceSymbolRequest;
 use pretty_assertions::assert_eq;
-use pyrefly::library::library::library::library::Connection;
-pub use pyrefly::library::library::library::library::ExternalProvider;
-use pyrefly::library::library::library::library::IndexingMode;
-use pyrefly::library::library::library::library::JsonRpcMessage;
-use pyrefly::library::library::library::library::LspArgs;
-use pyrefly::library::library::library::library::Message;
-use pyrefly::library::library::library::library::NoExternalProvider;
-use pyrefly::library::library::library::library::Notification;
-use pyrefly::library::library::library::library::ProvideType;
-use pyrefly::library::library::library::library::Request;
-use pyrefly::library::library::library::library::Response;
-use pyrefly::library::library::library::library::ThriftRemapper;
-use pyrefly::library::library::library::library::TypeErrorDisplayStatusRequest;
-use pyrefly::library::library::library::library::run_lsp;
 use pyrefly_util::fs_anyhow::read_to_string;
 use pyrefly_util::lock::FinishHandle;
 use pyrefly_util::telemetry::NoTelemetry;
@@ -93,7 +79,21 @@ use pyrefly_util::thread_pool::ThreadCount;
 use serde_json::Value;
 use serde_json::json;
 
-use crate::init::init_test;
+use crate::server::Connection;
+pub use crate::server::ExternalProvider;
+use crate::server::IndexingMode;
+use crate::server::JsonRpcMessage;
+use crate::server::LspArgs;
+use crate::server::Message;
+use crate::server::NoExternalProvider;
+use crate::server::Notification;
+use crate::server::ProvideType;
+use crate::server::Request;
+use crate::server::Response;
+use crate::server::ThriftRemapper;
+use crate::server::TypeErrorDisplayStatusRequest;
+use crate::server::run_lsp;
+use crate::util::init_test;
 
 #[derive(Debug)]
 pub enum LspMessageError {

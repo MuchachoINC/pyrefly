@@ -16,10 +16,10 @@ use pyrefly_lsp_test::object_model::TestTelemetry;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::lsp::non_wasm::protocol::Message;
-use crate::lsp::non_wasm::protocol::Notification;
-use crate::lsp::non_wasm::protocol::Request;
-use crate::lsp::non_wasm::protocol::Response;
+use crate::server::Message;
+use crate::server::Notification;
+use crate::server::Request;
+use crate::server::Response;
 use crate::test::tsp::tsp_interaction::object_model::InitializeSettings;
 use crate::test::tsp::tsp_interaction::object_model::TspInteraction;
 use crate::test::tsp::tsp_interaction::object_model::write_pyproject;

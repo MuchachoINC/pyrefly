@@ -25,9 +25,9 @@ use pyrefly_util::telemetry::TelemetryEventKind;
 use serde_json::json;
 
 use crate::test::lsp::lsp_interaction::util::start_without_initial_configuration_response;
-#[cfg(unix)]
-use crate::test::python_env::TestVenv;
 use crate::test::util::get_test_files_root;
+#[cfg(unix)]
+use crate::test::venv::TestVenv;
 
 #[test]
 fn test_did_change_configuration() {

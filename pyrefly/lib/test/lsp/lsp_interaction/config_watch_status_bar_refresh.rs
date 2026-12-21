@@ -23,8 +23,8 @@ use pyrefly_util::telemetry::TelemetryInvalidateFindReason;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusChangedNotification;
-use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusRequest;
+use crate::server::TypeErrorDisplayStatusChangedNotification;
+use crate::server::TypeErrorDisplayStatusRequest;
 
 /// Request the current status for `uri` and assert its `label` field.
 fn expect_label(interaction: &LspInteraction, uri: &Uri, expected: Option<&str>) {

@@ -15,8 +15,10 @@ use pyrefly_tsp_types::TypeFlags;
 use pyrefly_tsp_types::TypeKind;
 use tempfile::TempDir;
 
-use crate::module::bundled::BundledStub;
-use crate::module::typeshed::typeshed;
+use crate::server::BundledStub;
+use crate::server::Message;
+use crate::server::Request;
+use crate::server::typeshed;
 use crate::test::tsp::tsp_interaction::object_model::TspInteraction;
 use crate::test::tsp::tsp_interaction::object_model::get_current_snapshot;
 use crate::test::tsp::tsp_interaction::object_model::write_pyproject;
@@ -216,15 +218,12 @@ fn test_get_declared_type_stale_snapshot() {
 fn test_get_declared_type_invalid_params() {
     let (tsp, _file_uri, _snapshot) = setup_project("x = 1\n");
 
-    tsp.server
-        .send_message(crate::lsp::non_wasm::protocol::Message::Request(
-            crate::lsp::non_wasm::protocol::Request {
-                id: lsp_server::RequestId::from(99),
-                method: "typeServer/getDeclaredType".to_owned(),
-                params: serde_json::json!({ "bad": "params" }),
-                activity_key: None,
-            },
-        ));
+    tsp.server.send_message(Message::Request(Request {
+        id: lsp_server::RequestId::from(99),
+        method: "typeServer/getDeclaredType".to_owned(),
+        params: serde_json::json!({ "bad": "params" }),
+        activity_key: None,
+    }));
 
     let resp = tsp.client.receive_response_skip_notifications();
     assert!(

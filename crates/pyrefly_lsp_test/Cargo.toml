@@ -9,6 +9,10 @@ repository = "https://github.com/pyrefly-org/pyrefly"
 license = "MIT"
 publish = false
 
+[[test]]
+name = "pyrefly_lsp_interaction_tests"
+path = "../../pyrefly/lib/interaction_tests.rs"
+
 [dependencies]
 anstream = "1.0.1"
 anyhow = "1.0.105"
@@ -19,6 +23,13 @@ pretty_assertions = { version = "1.4.1", features = ["alloc"], default-features 
 pyrefly = { path = "../../pyrefly" }
 pyrefly_util = { path = "../pyrefly_util" }
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+tempfile = "3.27.0"
+
+[dev-dependencies]
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+itertools = "0.16.0"
+pyrefly_tsp_types = { path = "../pyrefly_tsp_types" }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 
 [lints]
 workspace = true

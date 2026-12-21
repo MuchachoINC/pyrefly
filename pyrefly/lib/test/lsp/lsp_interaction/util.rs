@@ -23,8 +23,8 @@ use pyrefly_lsp_test::object_model::RecordedTelemetryEvent;
 use pyrefly_lsp_test::object_model::ServerRequestHandle;
 use pyrefly_util::telemetry::TelemetryEventKind;
 
-use crate::module::bundled::BundledStub;
-use crate::module::typeshed::typeshed;
+use crate::server::BundledStub;
+use crate::server::typeshed;
 
 pub(crate) fn bundled_typeshed_path() -> PathBuf {
     let mut path = std::env::temp_dir();

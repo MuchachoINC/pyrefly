@@ -22,8 +22,8 @@ use pyrefly_lsp_test::object_model::LspInteraction;
 use pyrefly_lsp_test::object_model::LspInteractionArgs;
 use serde_json::json;
 
-use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusChangedNotification;
-use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusRequest;
+use crate::server::TypeErrorDisplayStatusChangedNotification;
+use crate::server::TypeErrorDisplayStatusRequest;
 use crate::test::util::get_test_files_root;
 
 /// A project with no `[build-system]` must neither report a build status nor

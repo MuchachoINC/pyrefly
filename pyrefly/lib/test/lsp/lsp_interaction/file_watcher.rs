@@ -33,9 +33,9 @@ use serde::Deserialize;
 use serde_json::json;
 use tempfile::TempDir;
 
-#[cfg(unix)]
-use crate::test::python_env::TestVenv;
 use crate::test::util::get_test_files_root;
+#[cfg(unix)]
+use crate::test::venv::TestVenv;
 
 fn path_to_lsp_glob(path: &Path) -> String {
     path.to_string_lossy().replace(MAIN_SEPARATOR, "/")
@@ -607,7 +607,7 @@ fn test_pth_change_refreshes_interpreter_paths() {
         .expect_publish_diagnostics_eventual_error_count(source_root.join("main.py"), 1)
         .unwrap();
     let (_, watched_patterns) = expect_watched_files(&interaction).unwrap();
-    let pth_glob = format!("{}/*.pth", path_to_lsp_glob(venv.site_packages()));
+    let pth_glob = format!("{}/*.pth", path_to_lsp_glob(&venv.site_packages()));
     assert!(
         watched_patterns.contains(&pth_glob),
         "expected {pth_glob} to be watched, got {watched_patterns:?}"

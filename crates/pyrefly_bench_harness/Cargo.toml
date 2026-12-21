@@ -9,10 +9,36 @@ repository = "https://github.com/pyrefly-org/pyrefly"
 license = "MIT"
 publish = false
 
+[[bench]]
+name = "pytorch"
+path = "../../pyrefly/benches/pytorch/main.rs"
+harness = false
+
+[[bench]]
+name = "pytorch_memory"
+path = "../../pyrefly/benches/pytorch_memory/main.rs"
+harness = false
+
+[[bench]]
+name = "tsp"
+path = "../../pyrefly/benches/tsp/main.rs"
+harness = false
+
 [dependencies]
 pyrefly = { path = "../../pyrefly" }
 pyrefly_config = { path = "../pyrefly_config" }
 pyrefly_util = { path = "../pyrefly_util" }
+
+[dev-dependencies]
+clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
+criterion = { package = "codspeed-criterion-compat", version = "6.2.0", features = ["html_reports"] }
+crossbeam-channel = "0.5.17"
+lsp-server = "0.10.0"
+lsp_types = { package = "gen-lsp-types", version = "0.11.0", features = ["url"] }
+pyrefly_lsp_test = { path = "../pyrefly_lsp_test" }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

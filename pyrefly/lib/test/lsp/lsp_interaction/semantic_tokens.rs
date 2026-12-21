@@ -17,7 +17,7 @@ use pyrefly_lsp_test::object_model::InitializeSettings;
 use pyrefly_lsp_test::object_model::LspInteraction;
 use serde_json::json;
 
-use crate::state::semantic_tokens::SemanticTokensLegends;
+use crate::server::SemanticTokensLegends;
 use crate::test::util::get_test_files_root;
 
 #[test]
