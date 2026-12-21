@@ -3763,6 +3763,7 @@ class C:
 // give it one. Here they carry the values that the `except ... as` clause and the `del` deleted, so
 // the name is unset at the head, and after the loop, rather than without a value.
 testcase!(
+    bug = "The exception target is deleted before the back edge, so x cannot be a ValueError.",
     test_class_body_loop_deleting_name_then_rebinding_under_test,
     r#"
 from typing import Literal, assert_type
@@ -3792,7 +3793,7 @@ class InWhile:
             del x  # E: `x` may be uninitialized
     if more():
         x = 2
-    assert_type(x, Literal[1, 2])
+    assert_type(x, Literal[1, 2] | ValueError)
 
 class InFinally:
     for _e in [1]:

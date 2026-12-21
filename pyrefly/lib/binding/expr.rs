@@ -25,7 +25,6 @@ use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBinOp;
 use ruff_python_ast::ExprBoolOp;
 use ruff_python_ast::ExprCall;
-use ruff_python_ast::ExprContext;
 use ruff_python_ast::ExprLambda;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprNoneLiteral;
@@ -75,7 +74,6 @@ use crate::binding::raises::iteration_cannot_raise;
 use crate::binding::raises::raise_flags;
 use crate::binding::scope::FlowIdx;
 use crate::binding::scope::FlowStyle;
-use crate::binding::scope::NameReadInfo;
 use crate::binding::scope::Scope;
 use crate::binding::scope::TerminationKind;
 use crate::binding::scope::TestPath;
@@ -613,7 +611,7 @@ impl<'a> BindingsBuilder<'a> {
         for comp in comprehensions {
             if !iteration_cannot_raise(comp.is_async, &comp.iter)
                 || raise_flags(&comp.target).operation != Raise::Never
-                || comp.ifs.iter().any(|test| condition_raises(test).0)
+                || comp.ifs.iter().any(condition_raises)
             {
                 self.scopes.raise_point(Op::Fetch);
             }
@@ -837,21 +835,13 @@ impl<'a> BindingsBuilder<'a> {
     /// Bind the expression `x`, and record the raise point of its own operation (see
     /// `operation_raise`). An annotation whose evaluation is postponed raises nothing here.
     pub(crate) fn ensure_expr(&mut self, x: &mut Expr, usage: &mut Usage) {
-        let raise = if usage.is_postponed() {
-            Raise::Never
+        let raise = if !usage.is_postponed() && self.scopes.in_raise_region() {
+            raise_flags(x).operation
         } else {
-            self.operation_raise(x)
+            Raise::Never
         };
-        // A name's read raises in the state where the name is unset, before its lookup marks it
-        // set. Every other operation raises once its operands are evaluated.
-        let is_name = matches!(x, Expr::Name(_));
-        if is_name {
-            self.scopes.raise_point(Op::Expression(raise));
-        }
         let after = self.ensure_expr_and_operands(x, usage);
-        if !is_name {
-            self.scopes.raise_point(Op::Expression(raise));
-        }
+        self.scopes.raise_point(Op::Expression(raise));
         match after {
             AfterOperation::Continue => {}
             AfterOperation::Narrow(ops, range) => {
@@ -1246,52 +1236,6 @@ impl<'a> BindingsBuilder<'a> {
         AfterOperation::Continue
     }
 
-    /// How the operation `x` performs once its operands are evaluated may raise here, with a
-    /// read or deletion of a name resolved by whether the name may be unset (see
-    /// `Scopes::unset_name_raise`), which must be decided before the name's lookup marks it set.
-    /// `Raise::Never` outside a `try` statement whose blocks see the states where it may raise.
-    #[inline]
-    pub(crate) fn operation_raise(&self, x: &Expr) -> Raise {
-        if !self.scopes.in_raise_region() {
-            return Raise::Never;
-        }
-        match raise_flags(x).operation {
-            Raise::IfUnset => match x {
-                Expr::Name(x) => match self.scopes.unset_name_raise(&x.id, x.ctx) {
-                    // A read that finds a builtin raises only where something deleted the name
-                    // from `builtins`, so it raises no more than a read of a bound global does. An
-                    // earlier read of the builtin adds it to the module's names, where later reads
-                    // find it.
-                    Raise::Assumed
-                        if x.ctx == ExprContext::Load
-                            && matches!(
-                                self.look_up_name_for_read(Hashed::new(&x.id), &Usage::Inspection),
-                                NameReadInfo::ImplicitImport { .. }
-                                    | NameReadInfo::Anywhere {
-                                        implicit_import_module: Some(_),
-                                        ..
-                                    }
-                            ) =>
-                    {
-                        Raise::Never
-                    }
-                    // A class body reads its own name from the module and the builtins where the
-                    // class has it unset, so the read raises only where neither binds the name.
-                    Raise::Certain
-                        if x.ctx == ExprContext::Load
-                            && self.scopes.class_binds(&x.id)
-                            && self.has_module_binding(Hashed::new(&x.id)) =>
-                    {
-                        Raise::Never
-                    }
-                    raise => raise,
-                },
-                _ => unreachable!("only reading or deleting a name raises if the name is unset"),
-            },
-            raise => raise,
-        }
-    }
-
     fn check_private_attribute_usage(&mut self, attr: &ExprAttribute) {
         if !Ast::is_mangled_attr(&attr.attr.id) && !Ast::is_protected_attr(&attr.attr.id) {
             return;
@@ -1381,14 +1325,10 @@ impl<'a> BindingsBuilder<'a> {
                 "`ProxyMethod` is only valid as a direct class member annotation".to_owned(),
             );
         }
-        // An evaluated type expression raises where a value would (see `ensure_expr`): a name's
-        // read before its lookup marks the name set, and any other operation once its operands
-        // are evaluated. Reading an attribute, subscripting a type or joining two types raises
-        // only for a broken type, so it is assumed not to.
-        let evaluated = self.evaluated_types && !usage.is_postponed();
+        // Reading an attribute, subscripting a type or joining two types raises only for a
+        // broken type, so it is assumed not to.
         let raise = match x {
-            _ if !evaluated => Raise::Never,
-            Expr::Name(_) => self.operation_raise(x),
+            _ if !self.evaluated_types || usage.is_postponed() => Raise::Never,
             Expr::Attribute(_) | Expr::Subscript(_) | Expr::BinOp(_)
                 if self.scopes.in_raise_region() =>
             {
@@ -1396,10 +1336,6 @@ impl<'a> BindingsBuilder<'a> {
             }
             _ => Raise::Never,
         };
-        let is_name = matches!(x, Expr::Name(_));
-        if is_name {
-            self.scopes.raise_point(Op::Expression(raise));
-        }
         match x {
             Expr::Name(x) => {
                 self.ensure_name_impl(x, usage, true);
@@ -1518,10 +1454,6 @@ impl<'a> BindingsBuilder<'a> {
                     Usage::Static(..) => usage.as_static_value(),
                     ref u => u.clone(),
                 };
-                if evaluated {
-                    let read = self.operation_raise(&Expr::Name(base.clone()));
-                    self.scopes.raise_point(Op::Expression(read));
-                }
                 self.ensure_expr_name(&base, &mut attr_value_usage);
             }
             Expr::BinOp(ExprBinOp {
@@ -1578,9 +1510,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.ensure_type_impl(x, in_shape_string, usage, allow_proxy_method)
             }),
         }
-        if !is_name {
-            self.scopes.raise_point(Op::Expression(raise));
-        }
+        self.scopes.raise_point(Op::Expression(raise));
     }
 
     fn type_expr_is_proxy_method_node(&self, x: &Expr) -> bool {

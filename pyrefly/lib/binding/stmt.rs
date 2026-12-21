@@ -125,7 +125,6 @@ use crate::binding::raises::raise_flags;
 use crate::binding::scope::FinallyWrites;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::LoopExit;
-use crate::binding::scope::Retest;
 use crate::binding::scope::Scope;
 use crate::binding::scope::SelfAttrAssignTarget;
 use crate::binding::scope::TerminationKind;
@@ -1715,8 +1714,6 @@ impl<'a> BindingsBuilder<'a> {
                     };
                     let mut delete_idx = self.declare_current_idx(Key::Delete(target.range()));
                     if let Expr::Name(name) = &target {
-                        let raise = self.operation_raise(&target);
-                        self.scopes.raise_point(Op::Expression(raise));
                         self.ensure_expr_name(name, delete_idx.usage());
                         self.scopes.mark_as_deleted(&name.id);
                     } else {
@@ -2101,11 +2098,6 @@ impl<'a> BindingsBuilder<'a> {
                         let mut assigned = self
                             .declare_current_idx(Key::Definition(ShortIdentifier::expr_name(name)));
                         // Make sure the name is already initialized - it's current value is part of AugAssign semantics.
-                        let read = self.operation_raise(&Expr::Name(ExprName {
-                            ctx: ExprContext::Load,
-                            ..name.clone()
-                        }));
-                        self.scopes.raise_point(Op::Expression(read));
                         self.ensure_expr_name(name, assigned.usage());
                         self.ensure_expr(&mut x.value, assigned.usage());
                         // The operator runs once the value is evaluated.
@@ -2216,10 +2208,7 @@ impl<'a> BindingsBuilder<'a> {
                     x.range,
                     &loop_header_targets,
                     &names,
-                    Retest {
-                        may_raise: iteration_may_raise || store_may_raise,
-                        names: Vec::new(),
-                    },
+                    iteration_may_raise || store_may_raise,
                 );
                 self.stmts(x.body, parent);
                 self.teardown_loop(x.range, x.orelse, parent, false, loop_definitely_runs);
@@ -2238,16 +2227,7 @@ impl<'a> BindingsBuilder<'a> {
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_while(&x));
                 // The test is evaluated again after each pass through the body.
-                let (may_raise, retested) = condition_raises(&x.test);
-                self.setup_loop(
-                    x.range,
-                    &SmallSet::new(),
-                    &names,
-                    Retest {
-                        may_raise,
-                        names: retested,
-                    },
-                );
+                self.setup_loop(x.range, &SmallSet::new(), &names, condition_raises(&x.test));
                 // Note that it is important we ensure *after* we set up the loop, so that both the
                 // narrowing and type checking are aware that the test might be impacted by changes
                 // made in the loop (e.g. if we reassign the test variable).

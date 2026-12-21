@@ -39,7 +39,6 @@ use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBoolOp;
-use ruff_python_ast::ExprContext;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::ExprYield;
@@ -1981,26 +1980,14 @@ struct Loop {
     /// back edges determine it, set when the loop is torn down (see
     /// `BindingsBuilder::head_values`).
     head_values: SmallMap<NameId, Option<FlowIdx>>,
-    /// What testing the loop's condition again, or fetching its next item, may raise on a path
-    /// back to its head.
-    retest: Retest,
+    /// Whether testing the condition again or fetching another item may raise.
+    retest_may_raise: bool,
     /// The number of the scope's `raise_regions` open when the loop started. The retest runs at
     /// the loop's head, outside any `try` statement in the loop.
     raise_regions_depth: usize,
     /// The number of the scope's `with` bodies open when the loop started. A `break` or a
     /// `continue` leaves the ones opened since.
     with_depth: usize,
-}
-
-/// What testing a loop's condition again, or fetching its next item, may raise on a path back to
-/// its head (see `Scopes::record_retest`).
-#[derive(Clone, Debug)]
-pub(crate) struct Retest {
-    /// Whether an operation of the test or the fetch may raise, or testing the truth of the
-    /// condition may.
-    pub(crate) may_raise: bool,
-    /// The names the condition reads, which raise when they are unset on the path.
-    pub(crate) names: Vec<Name>,
 }
 
 impl Loop {
@@ -2164,12 +2151,9 @@ struct RaiseRegion {
     prefix: Vec<(NameId, Option<FlowInfo>)>,
 }
 
-/// The state the `except` clauses of a `try` statement start from (see
-/// `BindingsBuilder::join_raise_points_for_handlers`): the join of the states where the body may
-/// raise, as a delta from the start of the fork. `None` if nothing in the body may raise, so the
-/// clauses run only on an asynchronous exception: they are dead for types, from the start of the
-/// statement, but not reported as unreachable.
-pub(crate) struct HandlerStart(Option<Delta>);
+/// How the `except` clauses' initial bindings differ from the start of the `try`.
+/// With no modeled raise points, the handlers still run from the entry state.
+pub(crate) struct HandlerStart(Vec<(NameId, Option<FlowInfo>)>);
 
 /// The values of the names where a `try` statement with a `finally` body may raise (see
 /// `Scopes::raise_values`).
@@ -4026,13 +4010,8 @@ impl Scopes {
     /// where the current flow is.
     pub(crate) fn start_handler(&mut self, start: &HandlerStart) {
         let flow = &mut self.current_mut().flow;
-        match &start.0 {
-            Some(delta) => {
-                for (id, info) in &delta.entries {
-                    flow.write(*id, info.clone());
-                }
-            }
-            None => flow.facts.has_terminated = true,
+        for (id, info) in &start.0 {
+            flow.write(*id, info.clone());
         }
     }
 
@@ -4098,57 +4077,6 @@ impl Scopes {
         }
     }
 
-    /// How reading or deleting (`ctx`) `name` in the current scope may raise, which it does
-    /// exactly when the name is unset. A name of the scope that every path has set cannot raise.
-    /// One that a path may leave unset raises in the state of that path, so the raise is certain,
-    /// even though the read is then counted as setting the name, and so is that of a name of the
-    /// scope that no path has set. A class body reads a name it has not set from the enclosing
-    /// scopes, but deletes it from its own namespace. A name of an enclosing scope or the builtins
-    /// may be missing when the read runs, and so may one a star import or a `nonlocal` declaration
-    /// brings in: its raise is assumed.
-    pub(crate) fn unset_name_raise(&self, name: &Name, ctx: ExprContext) -> Raise {
-        let scope = self.current();
-        let is_own = match scope.stat.0.get(name) {
-            Some(info)
-                if matches!(
-                    info.style,
-                    StaticStyle::MutableCapture(_)
-                        | StaticStyle::MergeableImport
-                        | StaticStyle::ImplicitImport(_)
-                ) =>
-            {
-                return Raise::Assumed;
-            }
-            Some(_) => {
-                !matches!(scope.kind, ScopeKind::Class(_)) || matches!(ctx, ExprContext::Del)
-            }
-            None => false,
-        };
-        let info = scope.flow_info(Hashed::new(name));
-        // The test of a loop reads a name that the loop's body deletes, and that is set entering
-        // the loop, as the loop's head has it: unset only on the paths back to the head. Testing
-        // the condition again raises on those paths (see `Retest`), and the first test does not.
-        if ctx == ExprContext::Load
-            && let Some(open) = scope.loops.last()
-            && open.test_start.is_some()
-            && let Some((node, _)) = open.deleted.get(name)
-            && let Some(info) = &info
-            && let Some(FlowValue {
-                style: FlowStyle::MaybeInitialized(nodes),
-                ..
-            }) = &info.value
-            && nodes.as_slice() == [*node]
-        {
-            return Raise::Never;
-        }
-        match info {
-            Some(info) if info.is_settled() => Raise::Never,
-            Some(_) => Raise::Certain,
-            None if is_own => Raise::Certain,
-            None => Raise::Assumed,
-        }
-    }
-
     /// Record a point of `kind` where an exception may be raised, for the enclosing `try`
     /// statements whose blocks see the state there (see `RaisePoint`): all of them, or those open
     /// outside depth `jump_depth` for an operation that runs once a jump has left the ones from
@@ -4188,27 +4116,13 @@ impl Scopes {
 
     /// Record the raise point of testing the innermost loop's condition again, or fetching its
     /// next item, on a path back to its head: the end of its body, or a `continue`. The retest
-    /// runs at the loop's head, so only the `try` statements outside the loop see it. It reads the
-    /// names in the condition again, which raise where they are unset (see `unset_name_raise`).
+    /// runs at the loop's head, so only the `try` statements outside the loop see it.
     fn record_retest(&mut self) {
-        if !self.in_raise_region() {
-            return;
-        }
-        let scope = self.current();
-        let Some(innermost) = scope.loops.last() else {
-            return;
-        };
-        let depth = innermost.raise_regions_depth;
-        let retest = innermost.retest.clone();
-        let name_raises: Vec<Raise> = retest
-            .names
-            .iter()
-            .map(|name| self.unset_name_raise(name, ExprContext::Load))
-            .collect();
-        if retest.may_raise || name_raises.contains(&Raise::Certain) {
-            self.raise_point_after_jump(Op::LoopRetest, depth);
-        } else if name_raises.contains(&Raise::Assumed) && Op::LoopRetest.records() {
-            self.record_raise_point(Some(depth), RaiseKind::Assumed);
+        if self.in_raise_region()
+            && let Some(innermost) = self.current().loops.last()
+            && innermost.retest_may_raise
+        {
+            self.raise_point_after_jump(Op::LoopRetest, innermost.raise_regions_depth);
         }
     }
 
@@ -9734,15 +9648,13 @@ impl<'a> BindingsBuilder<'a> {
     /// (see `Loop::deleted`).
     ///
     /// Names in `loop_header_targets` will not get phi keys - this is used for loop
-    /// variables that are unconditionally reassigned in `for` loop headers
-    /// Start a loop whose condition test or item fetch on a path back to its head may raise as
-    /// `retest` says.
+    /// variables that are unconditionally reassigned in `for` loop headers.
     pub(crate) fn setup_loop(
         &mut self,
         range: TextRange,
         loop_header_targets: &SmallSet<Name>,
         names: &LoopNames,
-        retest: Retest,
+        retest_may_raise: bool,
     ) {
         let finally_depth = self.scopes.finally_depth();
         let head = self.scopes.new_loop_head(range);
@@ -9852,7 +9764,7 @@ impl<'a> BindingsBuilder<'a> {
             unset: None,
             declared_entering,
             first_raise_point,
-            retest,
+            retest_may_raise,
             raise_regions_depth: scope.raise_regions.len(),
             head_values: SmallMap::new(),
             with_depth: scope.with_blocks.len(),
@@ -10543,7 +10455,7 @@ impl<'a> BindingsBuilder<'a> {
     /// the start of the statement's fork, where the current flow is.
     pub(crate) fn join_raise_points_for_handlers(&mut self, range: TextRange) -> HandlerStart {
         let Some(values) = self.scopes.raise_values(RaisesOf::Handlers) else {
-            return HandlerStart(None);
+            return HandlerStart(Vec::new());
         };
         let base = values.facts.clone();
         let mut paths = values.into_paths(&[]);
@@ -10562,9 +10474,9 @@ impl<'a> BindingsBuilder<'a> {
             .expect("the fork of the `try` statement is open")
             .mark;
         let entries = scope.flow.take_since(mark);
-        let facts = mem::take(&mut scope.flow.facts);
+        scope.flow.facts = PathFacts::default();
         self.record_raise_join_starts(&entries, mark, range);
-        HandlerStart(Some(Delta { entries, facts }))
+        HandlerStart(entries)
     }
 
     /// Finish an exhaustive fork (one that does not include the base flow),

@@ -7754,13 +7754,13 @@ def control() -> None:
     x = 1
     for _e in [1, 2]:
         for _f in []:
-            print(x)
+            print(x)  # E: `x` may be uninitialized
         try:
             pass
         except ValueError as x:
             pass
     if _e:
-        del x
+        del x  # E: `x` may be uninitialized
 "#,
 );
 

@@ -3063,26 +3063,6 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Whether the module or the builtins bind `name` where it is set, which a class body reads
-    /// where its own binding of the name is unset.
-    pub(crate) fn has_module_binding(&self, name: Hashed<&Name>) -> bool {
-        matches!(
-            self.scopes.look_up_module_name_for_read(
-                name,
-                &Usage::Inspection,
-                self.lookup,
-                self.module_info.name(),
-            ),
-            NameReadInfo::Flow {
-                initialized: InitializationStatus::Initialized,
-                ..
-            } | NameReadInfo::Anywhere {
-                initialized: InitializationStatus::Initialized,
-                ..
-            } | NameReadInfo::ImplicitImport { .. }
-        )
-    }
-
     /// The binding of `name` that the module or the builtins hold, which a class body reads where
     /// its own binding of the name is unset, with whether it is set there, if it may be.
     fn module_binding_for_read(

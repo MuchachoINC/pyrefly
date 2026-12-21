@@ -2045,18 +2045,17 @@ except* Exception1 as e5:
 "#,
 );
 
-// A `try` body with no raise point reaches none of its handlers, so a handler is unreachable code,
-// which is checked only for name errors.
+// The handler is checked even when no operation in the body is expected to raise.
 testcase!(
-    test_handler_of_body_without_raise_point_is_unreachable,
+    test_handler_of_body_without_raise_point_is_checked,
     r#"
-from typing import reveal_type
+from typing import assert_type
 
 try:
     pass
 except Exception as e:
-    reveal_type(e)
-    x: int = "s"
+    assert_type(e, Exception)
+    x: int = "s"  # E: is not assignable to `int`
     undefined_name  # E: Could not find name `undefined_name`
 "#,
 );
@@ -2371,9 +2370,7 @@ def f() -> None:
 "#,
 );
 
-// Storing a literal, a set local or a display of those, an identity test, `not`, `and` and `or`
-// over those, and iterating a display of literals cannot raise. The handler is then dead for
-// types, but it is not reported as unreachable: an asynchronous exception could still run it.
+// With no modeled raise point, the handler still contributes its assignment to the join.
 testcase!(
     test_try_operations_that_cannot_raise,
     r#"
@@ -2392,7 +2389,7 @@ def f(value: int | None) -> None:
             state = 4
     except Exception:
         state = 5
-    assert_type(state, Literal[4])
+    assert_type(state, Literal[4, 5])
 "#,
 );
 
