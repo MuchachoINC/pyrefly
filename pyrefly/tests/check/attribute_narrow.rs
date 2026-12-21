@@ -1020,7 +1020,6 @@ def f(v: A | B):
 );
 
 testcase!(
-    bug = "hasattr should drop final union members that lack the attribute",
     test_hasattr_narrowing_final_members,
     r#"
 from enum import Enum
@@ -1045,20 +1044,21 @@ class Holder:
 
 def final_class(v: A | B):
     if hasattr(v, "x"):
-        assert_type(v, A | B)
-        assert_type(v.x, int | Any)
+        assert_type(v, A)
+        assert_type(v.x, int)
 
 def none(v: A | None):
     if hasattr(v, "x"):
-        assert_type(v, A | None)
+        assert_type(v, A)
 
 def literals(v: A | Literal[True] | Literal[Color.RED]):
     if hasattr(v, "x"):
-        assert_type(v, A | Literal[True] | Literal[Color.RED])
+        assert_type(v, A)
 
 def attribute_chain(h: Holder):
     if hasattr(h.v, "x"):
-        assert_type(h.v, A | B)
+        assert_type(h.v, A)
+        assert_type(h.v.x, int)
 
 # `__getattr__` provides every attribute, so `Dynamic` stays.
 def getattr_fallback(v: A | Dynamic):
@@ -1071,7 +1071,6 @@ def getattr_fallback(v: A | Dynamic):
 // A subclass of a non-final class may define the attribute, so `hasattr` should narrow the
 // class to an intersection with a type that has the attribute.
 testcase!(
-    bug = "hasattr should intersect non-final members with a type that has the attribute",
     test_hasattr_narrowing_non_final_members,
     r#"
 from typing import Any, Protocol, assert_type, reveal_type
@@ -1089,14 +1088,14 @@ def takes_has_x(v: HasX) -> None: ...
 
 def non_final_class(v: A | C):
     if hasattr(v, "x"):
-        reveal_type(v)  # E: revealed type: A | C (_.x: int | Unknown)
+        reveal_type(v)  # E: revealed type: (C & HasAttr["x"]) | A
         assert_type(v.x, int | Any)
         v.y  # E: Object of class `A` has no attribute `y`
-        takes_has_x(v)  # E: Argument `A | C` is not assignable to parameter `v` with type `HasX`
+        takes_has_x(v)
 
 def object_(v: object):
     if hasattr(v, "x"):
-        reveal_type(v)  # E: revealed type: object (_.x: Unknown)
+        reveal_type(v)  # E: revealed type: HasAttr["x"]
         assert_type(v.x, Any)
 
 def any_(v: Any):
@@ -1105,9 +1104,18 @@ def any_(v: Any):
 
 def two_checks(v: C):
     if hasattr(v, "x") and hasattr(v, "z"):
-        reveal_type(v)  # E: revealed type: C (_.x: Unknown, _.z: Unknown)
+        reveal_type(v)  # E: revealed type: C & HasAttr["x"] & HasAttr["z"]
         assert_type(v.x, Any)
         assert_type(v.z, Any)
+
+# A container keeps the declared type of a narrowed value.
+def collect(vs: list[C]) -> set[C]:
+    found = set()
+    for v in vs:
+        if hasattr(v, "x"):
+            found.add(v)
+    found.add(C())
+    return found
 
 class Lazy:
     def get(self) -> int:
@@ -1122,7 +1130,7 @@ class Lazy:
 testcase!(
     test_hasattr_narrowing_del,
     r#"
-from typing import Final
+from typing import Final, reveal_type
 
 class Foo: pass
 
@@ -1132,10 +1140,20 @@ def f(foo: Foo) -> None:
         del foo.uid
         after = foo.uid  # E: Object of class `Foo` has no attribute `uid`
 
+class Holder:
+    foo: Foo
+
+def attribute_chain(h: Holder) -> None:
+    if hasattr(h.foo, "uid"):
+        del h.foo.uid
+        h.foo.uid  # E: Object of class `Foo` has no attribute `uid`
+
 def preserves_other_narrows(foo: Foo) -> None:
     if hasattr(foo, "uid"):
         if hasattr(foo, "name"):
             del foo.uid
+            reveal_type(foo)  # E: revealed type: Foo & HasAttr["name"]
+            foo.uid  # E: Object of class `Foo` has no attribute `uid`
             still_present = foo.name
 
 class Locked:
@@ -1350,12 +1368,18 @@ testcase!(
     test_hasattr_narrows_union_with_iterable,
     r#"
 from collections.abc import Iterable
-from typing import assert_type
+from typing import assert_type, reveal_type
 def f(v: int | Iterable[int]) -> None:
     if hasattr(v, "__iter__"):
-        assert_type(v, Iterable[int])
+        reveal_type(v)  # E: revealed type: (int & HasAttr["__iter__"]) | Iterable[int]
     else:
         assert_type(v, int)
+
+# https://github.com/pyrefly-org/pyrefly/issues/5582
+def g(v: int | Iterable[int]) -> Iterable[int]:
+    if hasattr(v, "__iter__"):
+        return v
+    return [v]
     "#,
 );
 

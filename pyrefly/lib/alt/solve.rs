@@ -8019,7 +8019,35 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
         match update {
-            DeleteFacetUpdate::Clear(facets) => type_info.update_for_assignment(&facets, None),
+            DeleteFacetUpdate::Clear(facets) => {
+                type_info.update_for_assignment(&facets, None);
+                // `del x.attr` undoes the `HasAttr["attr"]` that `hasattr(x, "attr")` intersected
+                // into the type of `x`, and `del x.y.attr` does the same for the facet `x.y`.
+                if let FacetKind::Attribute(attr) = facets.last() {
+                    let owner = &facets[..facets.len() - 1];
+                    let owner = Vec1::try_from_vec(owner.to_vec()).ok();
+                    let owner_ty = match &owner {
+                        None => type_info.ty().clone(),
+                        Some(owner) => owner
+                            .iter()
+                            .fold(type_info.clone(), |info, facet| {
+                                info.at_facet(facet, Type::any_implicit)
+                            })
+                            .into_ty(),
+                    };
+                    let without_has_attr = self.distribute_over_union(&owner_ty, |member| {
+                        let mut member = member.clone();
+                        member.remove_has_attr(self.stdlib, &|name| name == attr);
+                        member
+                    });
+                    if without_has_attr != owner_ty {
+                        type_info = match &owner {
+                            None => type_info.with_ty(without_has_attr),
+                            Some(owner) => type_info.with_narrow(owner, without_has_attr),
+                        };
+                    }
+                }
+            }
             DeleteFacetUpdate::InvalidateIndexes(facets) => {
                 type_info.invalidate_all_indexes_for_assignment(&facets)
             }

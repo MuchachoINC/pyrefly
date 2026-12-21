@@ -250,6 +250,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 IntersectFallback::Right if right.is_never() => return right.clone(),
                 IntersectFallback::Right => right,
             };
+            let cannot_subclass = |t: &Type| matches!(t, Type::ClassType(cls) if !self.is_subclassable(cls.class_object()));
             let is_empty = match (left, right) {
                 (Type::Quantified(q), other) | (other, Type::Quantified(q)) if q.is_type_var() => {
                     // Every value of a type variable is a value of its bound or of one of its
@@ -261,13 +262,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     )
                     .is_never()
                 }
-                (Type::ClassType(left_cls), Type::ClassType(right_cls))
-                    if !self.is_subclassable(left_cls.class_object())
-                        || !self.is_subclassable(right_cls.class_object()) =>
+                (Type::ClassType(_) | Type::HasAttr(_), Type::ClassType(_) | Type::HasAttr(_))
+                    if cannot_subclass(left) || cannot_subclass(right) =>
                 {
                     // The only way for `left & right` to exist is if it is an instance of a class that
-                    // multiply inherits from both `left` and `right`'s classes. But at least one of
-                    // the classes cannot be subclassed, so such a class does not exist.
+                    // multiply inherits from both `left` and `right`'s classes, or of a subclass that
+                    // adds the attribute of a `HasAttr`. But at least one of them is a class that
+                    // cannot be subclassed, so such a class does not exist.
                     true
                 }
                 _ => {
@@ -2549,33 +2550,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     (Some(_), None) => return type_info.clone(),
                     (None, _) => self.force_for_narrowing(type_info.ty(), range, errors),
                 };
-                // Narrow the attribute facet only if it doesn't exist on all members.
-                // The facet type is the union of attribute types from members that DO
-                // have the attribute, plus `Any` for members that don't. Preserving
-                // specific attribute types (rather than using a blanket `Any`) ensures
-                // fixpoint convergence when `hasattr` is used in loops with reassignment.
-                let narrowed = if let Some(narrow_ty) =
-                    self.hasattr_narrow_type(&base_ty, attr, range, errors)
-                {
-                    let facet = FacetKind::Attribute(attr.clone());
-                    let facets = extend_facet_chain(resolved_chain.as_ref(), facet);
-                    type_info.with_narrow(&facets, narrow_ty)
-                } else {
-                    type_info.clone()
-                };
-                // When the subject is the variable itself and the union names the protocol that
-                // `attr` defines, drop the members that lack `attr`.
-                if subject.is_none() && self.has_single_abstract_method_member(&base_ty, attr) {
-                    let narrowed_base = self.distribute_over_union(&base_ty, |member| {
-                        if self.has_attr(member, attr) {
-                            member.clone()
-                        } else {
-                            self.heap.mk_never()
-                        }
-                    });
-                    return narrowed.with_ty(narrowed_base);
+                let narrowed = self.intersect_with_fallback(
+                    &Type::HasAttr(attr.clone()),
+                    &base_ty,
+                    IntersectFallback::Right,
+                );
+                match &resolved_chain {
+                    Some(chain) => type_info.with_narrow(chain.facets(), narrowed),
+                    None => type_info.clone().with_ty(narrowed),
                 }
-                narrowed
             }
             NarrowOp::Atomic(None, AtomicNarrowOp::NotHasAttr(attr)) => {
                 let base_ty = self.force_for_narrowing(type_info.ty(), range, errors);
