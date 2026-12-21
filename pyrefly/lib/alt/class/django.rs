@@ -59,6 +59,7 @@ use crate::alt::types::instance::Instance;
 use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::ClassFieldDefinition;
 use crate::binding::binding::ExprOrBinding;
+use crate::binding::django::DjangoDefaultRelatedName;
 use crate::binding::django::DjangoFieldInfo;
 use crate::error::collector::ErrorCollector;
 
@@ -2118,9 +2119,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     continue;
                 }
-                let Some(related_name) =
-                    self.django_related_name(call_expr, source_class, relation_kind)
-                else {
+                let Some(related_name) = self.django_related_name(
+                    call_expr,
+                    source_class,
+                    relation_kind,
+                    &candidate_class.default_related_name,
+                ) else {
                     continue;
                 };
                 let Some(related_type) =
@@ -2181,15 +2185,44 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         call_expr: &ExprCall,
         source_class: &Class,
         relation_kind: DjangoRelationKind,
+        default_related_name: &DjangoDefaultRelatedName,
     ) -> Option<Name> {
-        match find_keyword(call_expr, &RELATED_NAME) {
-            None | Some(Expr::NoneLiteral(_)) => {
+        let explicit_keyword = find_keyword(call_expr, &RELATED_NAME);
+        match explicit_keyword {
+            Some(Expr::StringLiteral(lit)) if !lit.value.is_empty() => {
+                return self.format_related_name(lit.value.to_str(), source_class, false);
+            }
+            None | Some(Expr::NoneLiteral(_) | Expr::StringLiteral(_)) => {}
+            _ => return None,
+        }
+        match default_related_name {
+            DjangoDefaultRelatedName::Implicit => {
                 Some(self.django_default_related_name(source_class, relation_kind))
             }
-            Some(Expr::StringLiteral(lit)) => {
-                self.format_related_name(lit.value.to_str(), source_class)
+            DjangoDefaultRelatedName::Literal(raw) => {
+                if explicit_keyword.is_none() {
+                    let has_unpacked_kwargs = call_expr
+                        .arguments
+                        .keywords
+                        .iter()
+                        .any(|kw| kw.arg.is_none());
+                    let has_starred_args = call_expr
+                        .arguments
+                        .args
+                        .iter()
+                        .any(|arg| arg.is_starred_expr());
+                    let has_positional_related_name = match relation_kind {
+                        DjangoRelationKind::ForeignKey => call_expr.arguments.args.len() > 2,
+                        DjangoRelationKind::ManyToMany => call_expr.arguments.args.len() > 1,
+                        DjangoRelationKind::OneToOne => false,
+                    };
+                    if has_unpacked_kwargs || has_starred_args || has_positional_related_name {
+                        return None;
+                    }
+                }
+                self.format_related_name(raw, source_class, true)
             }
-            _ => None,
+            DjangoDefaultRelatedName::Suppressed => None,
         }
     }
 
@@ -2208,14 +2241,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Name::new(name)
     }
 
-    fn format_related_name(&self, raw: &str, source_class: &Class) -> Option<Name> {
+    fn format_related_name(
+        &self,
+        raw: &str,
+        source_class: &Class,
+        is_default_related_name: bool,
+    ) -> Option<Name> {
         if raw.ends_with('+') {
             return None;
         }
 
         let class_name = source_class.name(self).as_str().to_lowercase();
         let mut substituted = raw.replace("%(class)s", &class_name);
-        if substituted.contains("%(app_label)s") {
+        if is_default_related_name {
+            substituted = substituted.replace("%(model_name)s", &class_name);
+        } else if substituted.contains("%(app_label)s") {
             let module_name = source_class.module_name();
             let mut module_parts = module_name.as_str().rsplit('.');
             let mut child = module_parts
