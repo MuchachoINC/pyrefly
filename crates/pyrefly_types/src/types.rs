@@ -2530,7 +2530,10 @@ impl Type {
         }
     }
 
-    fn promote_one(ty: &mut Type, stdlib: &Stdlib) {
+    /// Drop precision that describes only the value of one expression: an implicit literal
+    /// becomes its class, and a truthiness marker from `x and y` or `x or y` is removed. This
+    /// does not recurse.
+    fn forget_value_precision(ty: &mut Type, stdlib: &Stdlib) {
         Self::promote_implicit_literal(ty, stdlib);
         Self::remove_truthiness_markers(ty);
     }
@@ -2557,15 +2560,18 @@ impl Type {
         }
     }
 
-    /// Like `promote` but only recurses into unions.
-    pub fn promote_shallow(mut self, stdlib: &Stdlib) -> Type {
+    /// Widen the type of a captured read: a read, in a nested scope, of a variable that an
+    /// enclosing scope defines. The enclosing scope may assign the variable again before the read
+    /// runs, so precision that describes the value of one assignment does not hold. This recurses
+    /// only into unions.
+    pub fn promote_captured_read(mut self, stdlib: &Stdlib) -> Type {
         match &mut self {
             Type::Union(union) => {
                 for member in &mut union.members {
-                    Self::promote_one(member, stdlib);
+                    Self::forget_value_precision(member, stdlib);
                 }
             }
-            _ => Self::promote_one(&mut self, stdlib),
+            _ => Self::forget_value_precision(&mut self, stdlib),
         }
         self
     }
@@ -2579,7 +2585,9 @@ impl Type {
             ty.recurse_mut(&mut |ty| g(ty, f));
             f(ty);
         }
-        g(&mut self, &mut |ty| Self::promote_one(ty, stdlib));
+        g(&mut self, &mut |ty| {
+            Self::forget_value_precision(ty, stdlib)
+        });
         self
     }
 

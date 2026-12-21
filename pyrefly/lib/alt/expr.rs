@@ -1194,7 +1194,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             // Complements PromoteForward for seeded captures.
             if read.promote {
-                result.map_ty(|ty| ty.promote_shallow(self.stdlib))
+                result.map_ty(|ty| ty.promote_captured_read(self.stdlib))
             } else {
                 result
             }
