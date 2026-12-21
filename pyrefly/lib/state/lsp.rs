@@ -7424,7 +7424,6 @@ mod tests {
     use crate::state::lsp::reduce_symbol_matches;
     use crate::state::state::Transaction;
     use crate::test::python_env::TestPackage;
-    use crate::test::venv::PythonTestWorkspace;
 
     fn symbol_match_with_path(
         score: i64,
@@ -7667,13 +7666,13 @@ mod tests {
 
     #[test]
     fn test_get_editable_source_paths_finds_editable_package() {
-        let ws = PythonTestWorkspace::new();
+        let ws = tempfile::tempdir().unwrap();
         let pkg =
             TestPackage::flat_layout(ws.path().join("mypackage_source"), "mypackage", "1.0.0");
-        let venv = ws.create_venv(".venv");
-        venv.install_editable(&pkg);
+        let site_packages = ws.path().join("site-packages");
+        pkg.install_editable(&site_packages);
 
-        let result = Transaction::<'static>::get_editable_source_paths(&[venv.site_packages()]);
+        let result = Transaction::<'static>::get_editable_source_paths(&[site_packages]);
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0], pkg.project_root().to_path_buf());

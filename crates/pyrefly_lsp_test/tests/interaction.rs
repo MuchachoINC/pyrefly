@@ -9,13 +9,13 @@
 
 use pyrefly::library::library::library::library as server;
 
+#[path = "interaction"]
 mod test {
     use pyrefly_lsp_test::util;
 
     mod lsp {
         mod lsp_interaction;
     }
-    #[path = "interaction_python_env.rs"]
     mod python_env;
     mod tsp {
         mod tsp_interaction;

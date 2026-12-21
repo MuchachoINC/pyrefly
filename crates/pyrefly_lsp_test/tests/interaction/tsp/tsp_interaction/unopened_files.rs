@@ -18,7 +18,7 @@ use tempfile::TempDir;
 use crate::test::tsp::tsp_interaction::object_model::TspInteraction;
 use crate::test::util::get_test_files_root;
 
-/// The line of `value` in `helper.py`, below the copyright header.
+/// The line of `value` in `helper.py`, below the file header.
 const HELPER_VALUE_LINE: u32 = 5;
 
 /// A project whose open file imports a module the client never opens.

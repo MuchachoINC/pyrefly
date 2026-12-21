@@ -218,7 +218,7 @@ fn test_not_an_identifier_sets_reason() {
 
     interaction.client.did_open("foo.py");
 
-    // Go to definition on a comment line (line 0, col 2 = "# Copyright...")
+    // Go to definition on the first comment line (line 0, column 2).
     interaction
         .client
         .definition("foo.py", 0, 2)

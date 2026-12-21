@@ -126,6 +126,5 @@ mod use_def;
 pub(crate) mod util;
 mod var_resolution;
 mod variance_inference;
-pub(crate) mod venv;
 mod with;
 mod yields;

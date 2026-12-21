@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Disk layout shared by editable-install and interpreter tests.
+//! Disk layout for virtual environments in server tests.
 
 use std::fs;
 use std::path::Path;

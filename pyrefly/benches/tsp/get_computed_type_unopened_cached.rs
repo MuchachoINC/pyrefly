@@ -116,9 +116,8 @@ fn write_fixture() -> (TempDir, String) {
 }
 
 /// A minimal, in-process TSP client, trimmed to what this benchmark needs
-/// (the full test-only harness in `lib/test/tsp/tsp_interaction` is private
-/// to the `pyrefly` crate's own test build and unreachable from an external
-/// bench binary). Talks over the plain main connection: the simplest
+/// (the full client is private to the interaction tests). Talks over the
+/// plain main connection: the simplest
 /// portable transport that still exercises the fix's dispatch path (see the
 /// module doc for why the real extra connection adds nothing here).
 struct MainConn {

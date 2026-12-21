@@ -15,9 +15,7 @@ use lsp_types::Uri;
 use pyrefly_util::fs_anyhow::write;
 use serde_json::json;
 
-use crate::test::venv::TestVenv;
-
-/// A Python package that can be installed into a `TestVenv`.
+/// A Python package for testing editable installs.
 pub(crate) struct TestPackage {
     name: String,
     version: String,
@@ -68,29 +66,24 @@ impl TestPackage {
     pub(crate) fn project_root(&self) -> &Path {
         &self.project_root
     }
-}
 
-impl TestVenv {
     /// Install a package as editable with UV-equivalent metadata:
     /// - A `.pth` file in site-packages pointing to the package's import root
     /// - A `.dist-info/METADATA` file with package name and version
     /// - A `.dist-info/direct_url.json` with PEP 610 editable marker
-    pub(crate) fn install_editable(&self, package: &TestPackage) {
-        let dist_name = package.dist_name();
+    pub(crate) fn install_editable(&self, site_packages: &Path) {
+        fs::create_dir_all(site_packages).unwrap();
+        let dist_name = self.dist_name();
 
         // .pth file: UV writes `_editable_impl_{name}.pth`
         write(
-            &self
-                .site_packages()
-                .join(format!("_editable_impl_{dist_name}.pth")),
-            format!("{}\n", package.import_root.display()),
+            &site_packages.join(format!("_editable_impl_{dist_name}.pth")),
+            format!("{}\n", self.import_root.display()),
         )
         .unwrap();
 
         // .dist-info directory
-        let dist_info = self
-            .site_packages()
-            .join(format!("{dist_name}-{}.dist-info", package.version));
+        let dist_info = site_packages.join(format!("{dist_name}-{}.dist-info", self.version));
         fs::create_dir_all(&dist_info).unwrap();
 
         // METADATA
@@ -98,13 +91,13 @@ impl TestVenv {
             &dist_info.join("METADATA"),
             format!(
                 "Metadata-Version: 2.1\nName: {}\nVersion: {}\n",
-                package.name, package.version
+                self.name, self.version
             ),
         )
         .unwrap();
 
         // PEP 610 direct_url.json
-        let project_url = Uri::from_file_path(&package.project_root).unwrap();
+        let project_url = Uri::from_file_path(&self.project_root).unwrap();
         write(
             &dist_info.join("direct_url.json"),
             json!({"url": project_url.as_str(), "dir_info": {"editable": true}}).to_string(),
@@ -116,41 +109,32 @@ impl TestVenv {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test::venv::PythonTestWorkspace;
 
     #[test]
     fn test_editable_install_creates_metadata() {
-        let ws = PythonTestWorkspace::new();
+        let ws = tempfile::tempdir().unwrap();
         let pkg = TestPackage::src_layout(ws.path().join("my_pkg"), "my-pkg", "1.0.0");
-        let venv = ws.create_venv(".venv");
-        venv.install_editable(&pkg);
+        let site_packages = ws.path().join("site-packages");
+        pkg.install_editable(&site_packages);
 
+        assert!(site_packages.join("_editable_impl_my_pkg.pth").exists());
         assert!(
-            venv.site_packages()
-                .join("_editable_impl_my_pkg.pth")
-                .exists()
-        );
-        assert!(
-            venv.site_packages()
+            site_packages
                 .join("my_pkg-1.0.0.dist-info/METADATA")
                 .exists()
         );
         assert!(
-            venv.site_packages()
+            site_packages
                 .join("my_pkg-1.0.0.dist-info/direct_url.json")
                 .exists()
         );
 
-        let pth =
-            fs::read_to_string(venv.site_packages().join("_editable_impl_my_pkg.pth")).unwrap();
+        let pth = fs::read_to_string(site_packages.join("_editable_impl_my_pkg.pth")).unwrap();
         assert!(pth.contains(&pkg.import_root().to_string_lossy().to_string()));
 
         let direct_url: serde_json::Value = serde_json::from_str(
-            &fs::read_to_string(
-                venv.site_packages()
-                    .join("my_pkg-1.0.0.dist-info/direct_url.json"),
-            )
-            .unwrap(),
+            &fs::read_to_string(site_packages.join("my_pkg-1.0.0.dist-info/direct_url.json"))
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(direct_url["dir_info"]["editable"], json!(true));
