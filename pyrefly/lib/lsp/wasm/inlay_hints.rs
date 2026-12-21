@@ -270,21 +270,14 @@ impl<'a> Transaction<'a> {
                     }
                 }
                 key @ Key::Definition(_)
-                    if inlay_hint_config.variable_types
-                        && in_selection(key.range())
-                        && let Some(ty) = answers.get_type_at(idx) =>
+                    if inlay_hint_config.variable_types && in_selection(key.range()) =>
                 {
-                    let declaration_type = answers.get_class_field_type_at_definition(idx);
-                    // A bare type annotation can discard an inherited field's ClassVar/Final qualifiers.
-                    let mut insertable = declaration_type.is_none();
-                    let mut ty = declaration_type.unwrap_or(ty);
-                    if let Some(constructor) = self.new_type_constructor_signature(handle, &ty) {
-                        ty = constructor;
-                        insertable = false;
-                    }
-                    // Inspect the value-producing binding before deciding whether to show a hint.
+                    // Inspect the value-producing binding before deciding whether to show a hint,
+                    // and before reading the type: most definitions, such as those of functions,
+                    // classes and imports, can't get one.
                     // A pattern capture is a definition boundary for navigation, but stays
                     // transparent here when examining how its type was produced.
+                    let mut insertable = true;
                     let binding = bindings.get(idx);
                     let is_pattern_capture = matches!(binding, Binding::PatternCapture(_));
                     let source = match binding {
@@ -322,8 +315,19 @@ impl<'a> Transaction<'a> {
                             );
                             (element_expr, true)
                         }
-                        _ => (None, false),
+                        _ => continue,
                     };
+                    let Some(ty) = answers.get_type_at(idx) else {
+                        continue;
+                    };
+                    let declaration_type = answers.get_class_field_type_at_definition(idx);
+                    // A bare type annotation can discard an inherited field's ClassVar/Final qualifiers.
+                    insertable &= declaration_type.is_none();
+                    let mut ty = declaration_type.unwrap_or(ty);
+                    if let Some(constructor) = self.new_type_constructor_signature(handle, &ty) {
+                        ty = constructor;
+                        insertable = false;
+                    }
                     // If the inferred type is a class type w/ no type arguments and the
                     // RHS is a call to a function that's the same name as the inferred class,
                     // we assume it's a constructor and do not display an inlay hint
