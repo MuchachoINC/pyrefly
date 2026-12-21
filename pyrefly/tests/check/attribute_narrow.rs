@@ -1020,6 +1020,106 @@ def f(v: A | B):
 );
 
 testcase!(
+    bug = "hasattr should drop final union members that lack the attribute",
+    test_hasattr_narrowing_final_members,
+    r#"
+from enum import Enum
+from typing import Any, Literal, assert_type, final
+
+class A:
+    x: int
+
+@final
+class B:
+    pass
+
+class Color(Enum):
+    RED = 1
+
+@final
+class Dynamic:
+    def __getattr__(self, name: str) -> str: ...
+
+class Holder:
+    v: A | B
+
+def final_class(v: A | B):
+    if hasattr(v, "x"):
+        assert_type(v, A | B)
+        assert_type(v.x, int | Any)
+
+def none(v: A | None):
+    if hasattr(v, "x"):
+        assert_type(v, A | None)
+
+def literals(v: A | Literal[True] | Literal[Color.RED]):
+    if hasattr(v, "x"):
+        assert_type(v, A | Literal[True] | Literal[Color.RED])
+
+def attribute_chain(h: Holder):
+    if hasattr(h.v, "x"):
+        assert_type(h.v, A | B)
+
+# `__getattr__` provides every attribute, so `Dynamic` stays.
+def getattr_fallback(v: A | Dynamic):
+    if hasattr(v, "x"):
+        assert_type(v, A | Dynamic)
+        assert_type(v.x, int | str)
+    "#,
+);
+
+// A subclass of a non-final class may define the attribute, so `hasattr` should narrow the
+// class to an intersection with a type that has the attribute.
+testcase!(
+    bug = "hasattr should intersect non-final members with a type that has the attribute",
+    test_hasattr_narrowing_non_final_members,
+    r#"
+from typing import Any, Protocol, assert_type, reveal_type
+
+class A:
+    x: int
+
+class C:
+    y: str
+
+class HasX(Protocol):
+    x: Any
+
+def takes_has_x(v: HasX) -> None: ...
+
+def non_final_class(v: A | C):
+    if hasattr(v, "x"):
+        reveal_type(v)  # E: revealed type: A | C (_.x: int | Unknown)
+        assert_type(v.x, int | Any)
+        v.y  # E: Object of class `A` has no attribute `y`
+        takes_has_x(v)  # E: Argument `A | C` is not assignable to parameter `v` with type `HasX`
+
+def object_(v: object):
+    if hasattr(v, "x"):
+        reveal_type(v)  # E: revealed type: object (_.x: Unknown)
+        assert_type(v.x, Any)
+
+def any_(v: Any):
+    if hasattr(v, "x"):
+        assert_type(v, Any)
+
+def two_checks(v: C):
+    if hasattr(v, "x") and hasattr(v, "z"):
+        reveal_type(v)  # E: revealed type: C (_.x: Unknown, _.z: Unknown)
+        assert_type(v.x, Any)
+        assert_type(v.z, Any)
+
+class Lazy:
+    def get(self) -> int:
+        if hasattr(self, "_cached"):
+            reveal_type(self)  # E: revealed type: Self@Lazy
+            return self._cached
+        self._cached = 1
+        return self._cached
+    "#,
+);
+
+testcase!(
     test_hasattr_narrowing_del,
     r#"
 from typing import Final
