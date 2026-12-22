@@ -388,9 +388,16 @@ impl Bindings {
                 u32::try_from(total).expect("a module has fewer than 2^32 uses")
             })
             .collect();
+        let mut imports: Vec<Idx<Key>> = uses
+            .iter()
+            .map(|(definition, _)| *definition)
+            .filter(|definition| matches!(self.get(*definition), Binding::Import(_)))
+            .collect();
+        imports.dedup();
         DefUseIndex {
             starts,
             reads: uses.into_iter().map(|(_, read)| read).collect(),
+            imports: imports.into_boxed_slice(),
         }
     }
 
@@ -435,13 +442,22 @@ impl Bindings {
 /// lambda or a comprehension reads the name where it is created, as typing does: after
 /// `f = lambda: foo` and `foo += 1`, the lambda is not among the uses of the second definition, so
 /// a consumer that looks for definitions with no uses has to allow for lambdas created before them.
+#[derive(Debug)]
 pub(crate) struct DefUseIndex {
     /// The reads that the key with index `i` reaches are `reads[starts[i]..starts[i + 1]]`.
     starts: Box<[u32]>,
     reads: Box<[ShortIdentifier]>,
+    /// The keys that reach a read and import a name from a module, in index order.
+    imports: Box<[Idx<Key>]>,
 }
 
 impl DefUseIndex {
+    /// The keys that reach a read and import a name from a module: the definitions here that
+    /// stand for one in another module, or, through an import there, for one in this module.
+    pub(crate) fn imports(&self) -> &[Idx<Key>] {
+        &self.imports
+    }
+
     /// The reads that `definition` reaches, in source order.
     pub(crate) fn uses(&self, definition: Idx<Key>) -> &[ShortIdentifier] {
         let i = definition.idx();

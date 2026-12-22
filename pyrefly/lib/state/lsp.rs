@@ -494,6 +494,17 @@ pub(crate) struct ReferenceOptions {
     /// Include other assignments to the same symbol and the uses reaching those assignments.
     /// Value-sensitive consumers must disable this to keep references to one definition.
     pub(crate) include_reassignments: bool,
+    /// With the other assignments, include each read that one of them may be the value of, also
+    /// where go-to-definition from the read goes to a definition outside them: after
+    /// `try: import foo` and `except ImportError: foo = None`, a read of `foo` for `foo = None`,
+    /// and a read in a class body that falls back to the module's binding where the class does
+    /// not set the name, for that binding. For now, the consumers that rewrite the ranges, rename
+    /// and inverting a boolean, leave such a read out and take a read only where its
+    /// go-to-definition goes to one of the definitions, until rename renames whole variables and
+    /// refuses where a read is shared with another variable's binding. A rewrite cannot take such
+    /// a read today: renaming the module's binding together with the class body's read would make
+    /// the read find the module's binding where the class sets the name.
+    pub(crate) include_shared_reads: bool,
 }
 
 impl ReferenceOptions {
@@ -507,6 +518,7 @@ impl ReferenceOptions {
             overridden_members: OverriddenMembers::Ignore,
             include_child_implementations: true,
             include_reassignments: true,
+            include_shared_reads: true,
         }
     }
 
@@ -536,6 +548,7 @@ impl ReferenceOptions {
             overridden_members: OverriddenMembers::IncludeAll,
             include_child_implementations: true,
             include_reassignments: true,
+            include_shared_reads: false,
         }
     }
 }
@@ -5366,7 +5379,10 @@ impl<'a> Transaction<'a> {
                 resolve_call_dunders: false,
                 ..Default::default()
             },
-            ReferenceOptions::textual_only(true),
+            ReferenceOptions {
+                include_shared_reads: true,
+                ..ReferenceOptions::textual_only(true)
+            },
         )
     }
 
@@ -5475,7 +5491,7 @@ impl<'a> Transaction<'a> {
                     handle,
                     definition_range,
                     definition_name,
-                    options.include_reassignments,
+                    options,
                 )
                 .unwrap_or_default(),
             DefinitionMetadata::VariableOrAttribute(_) => [
@@ -5489,7 +5505,7 @@ impl<'a> Transaction<'a> {
                     handle,
                     definition_range,
                     definition_name,
-                    options.include_reassignments,
+                    options,
                 )
                 .unwrap_or_default(),
             ]
@@ -5995,12 +6011,12 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         definition_range: TextRange,
         expected_name: &Name,
-        include_reassignments: bool,
+        options: ReferenceOptions,
     ) -> Option<Vec<TextRange>> {
         let mut references = Vec::new();
         if let Some(mod_module) = self.get_ast(handle) {
             let mut definition_ranges = HashSet::from([definition_range]);
-            if include_reassignments
+            if options.include_reassignments
                 && let Some((_, declarations)) = self.declaration_group(handle, definition_range)
             {
                 definition_ranges.extend(declarations);
@@ -6026,6 +6042,32 @@ impl<'a> Transaction<'a> {
                     .then_some(entry.range)
                 }));
             }
+            // With the other assignments of the name and the reads they share, a read counts when
+            // one of them reaches it, from the module's def-use index, and so does a read that an
+            // import of the name reaches when the import resolves to one of them, as `from m
+            // import x` in `m` does, also through a module that re-exports `x`. Otherwise a read
+            // counts when its go-to-definition lands on one of the definitions.
+            let uses: Option<Vec<&[ShortIdentifier]>> = (options.include_reassignments
+                && options.include_shared_reads)
+                .then(|| {
+                let Some(answers) = &answers else {
+                    return Vec::new();
+                };
+                let bindings = answers.bindings();
+                let index = answers.def_use_index();
+                let assignments = definition_ranges.iter().filter_map(|range| {
+                    bindings.key_to_idx_hashed_opt(Hashed::new(&Key::Definition(
+                        ShortIdentifier::from_text_range(*range),
+                    )))
+                });
+                let imports = index.imports().iter().copied().filter(|idx| {
+                    matches!(bindings.get(*idx), Binding::Import(import) if import.name == *expected_name)
+                        && self
+                            .local_definition_range(handle, bindings.idx_to_key(*idx))
+                            .is_some_and(|range| definition_ranges.contains(&range))
+                });
+                assignments.chain(imports).map(|idx| index.uses(idx)).collect()
+            });
             let preference = FindPreference {
                 import_behavior: ImportBehavior::StopAtRenamedImports,
                 prefer_pyi: false,
@@ -6036,18 +6078,27 @@ impl<'a> Transaction<'a> {
                 .map(|answers| RefCell::new(answers.bindings().use_def()));
             let is_valid_use = |x: &ExprName| {
                 x.id() == expected_name
-                    && walk.as_ref().is_some_and(|walk| {
-                        self.find_export_for_read(
-                            &mut walk.borrow_mut(),
-                            handle,
-                            ShortIdentifier::expr_name(x),
-                            preference,
-                        )
-                        .is_some_and(|(def_handle, export)| {
-                            def_handle.path() == handle.path()
-                                && definition_ranges.contains(&export.location)
-                        })
-                    })
+                    && match &uses {
+                        // Each definition's uses are in source order.
+                        Some(uses) => uses.iter().any(|uses| {
+                            uses.binary_search_by_key(&x.range().start(), |read| {
+                                read.range().start()
+                            })
+                            .is_ok()
+                        }),
+                        None => walk.as_ref().is_some_and(|walk| {
+                            self.find_export_for_read(
+                                &mut walk.borrow_mut(),
+                                handle,
+                                ShortIdentifier::expr_name(x),
+                                preference,
+                            )
+                            .is_some_and(|(def_handle, export)| {
+                                def_handle.path() == handle.path()
+                                    && definition_ranges.contains(&export.location)
+                            })
+                        }),
+                    }
             };
             let module_info = self.get_module_info(handle);
             // Only strings that mention the name can hold a forward reference to it.

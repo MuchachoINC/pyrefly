@@ -3833,3 +3833,30 @@ main.py:3: f = lambda p=foo(renamed=1): p
 "#,
     );
 }
+
+// Bug: rename should refuse here. A read in a class body after an `if` that sets the name in the
+// class on one branch reads the class's binding or, where the `if` does not set it, the module's,
+// so renaming either binding alone leaves a path where the read raises `NameError`. Find-references
+// lists the read for both bindings, and rename leaves it to the class's binding, which
+// go-to-definition goes to: renaming the module's binding together with the read would make the
+// read find the module's binding where the class sets the name.
+#[test]
+fn test_rename_a_name_that_a_class_body_may_read_from_the_module() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[(
+                "main.py",
+                "def c() -> bool: ...\nfoo = 0\nclass C:\n    if c():\n        foo = 1\n    print(foo)\nprint(foo)\n",
+            )],
+            "foo"
+        ),
+        r#"From main.py:2:1, main.py:7:7:
+main.py:2: renamed = 0
+main.py:7: print(renamed)
+
+From main.py:5:9, main.py:6:11:
+main.py:5:         renamed = 1
+main.py:6:     print(renamed)
+"#,
+    );
+}
