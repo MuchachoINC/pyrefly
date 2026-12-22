@@ -6224,6 +6224,8 @@ def parse(data: str) -> Packet: ...
 def build(flag: bool) -> Packet: ...
 def configure(level: Annotated[int, Doc("Stub level documentation.")]) -> None: ...
 def alias() -> int: ...
+def blank() -> int:
+    """ """
 "#,
     );
     env.add_with_path(
@@ -6292,6 +6294,9 @@ def parse(data):
 def wrapped() -> int:
     """Wrapper documentation."""
     return 1
+def blank() -> int:
+    """Source of a blank stub docstring."""
+    return 1
 "#,
     );
     env.add_with_path(
@@ -6317,10 +6322,12 @@ def wrapped() -> int:
     env
 }
 
-// Bug: https://github.com/pyrefly-org/pyrefly/issues/4057. When the stub declares a symbol
-// without a docstring, completion shows no documentation, but hover shows the source docstring.
-// Keyword-argument completion already reads the source. Stub `Doc` parameter documentation is
-// shown.
+// https://github.com/pyrefly-org/pyrefly/issues/4057. When the stub does not document a symbol,
+// completion shows the documentation of the source definition. Stub documentation, including
+// `Doc` parameter documentation, wins. Bug: completion shows no documentation for the symbols
+// that hover misses in `hover_docstring_from_source_when_stub_has_none`. `wrapped` is defined in
+// `lib_impl.pyi`, so completion shows the documentation of `lib_impl.wrapped`; hover on
+// `lib.wrapped` follows the wrapper in `lib.py`.
 #[test]
 fn completion_docstring_from_source_when_stub_has_none() {
     let main = r#"
@@ -6369,6 +6376,7 @@ build(fla
                         "build",
                         "configure",
                         "alias",
+                        "blank",
                         "parse",
                         "wrapped",
                         "flag=",
@@ -6383,33 +6391,35 @@ build(fla
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let build = "Build a packet.  \n  \n**Args:**  \n- **`flag`**: Turn on the flag.";
     assert_eq!(
-        r#"
-attribute: fetch: (none)
+        format!(
+            "attribute: fetch: (none)
 attribute: get: (none)
 attribute: label: (none)
-attribute: name: (none)
-attribute: pick: (none)
-attribute: show: (none)
+attribute: name: The packet name.
+attribute: pick: Pick a field by index.
+attribute: show: Print the packet.
 attribute: summary: Stub documentation.
 attribute: ttl: (none)
-from-import: alias: (none)
-from-import: build: (none)
+from-import: alias: Implementation documentation.
+from-import: blank: Source of a blank stub docstring.
+from-import: build: {build}
 from-import: configure: **Parameter `level`**
 Stub level documentation.
 from-import: parse: (none)
-from-import: wrapped: (none)
-module attribute: alias: (none)
-module attribute: build: (none)
+from-import: wrapped: Implementation of the wrapper.
+module attribute: alias: Implementation documentation.
+module attribute: blank: Source of a blank stub docstring.
+module attribute: build: {build}
 module attribute: configure: **Parameter `level`**
 Stub level documentation.
 module attribute: parse: (none)
-module attribute: wrapped: (none)
-name: build: (none)
+module attribute: wrapped: Implementation of the wrapper.
+name: build: {build}
 keyword argument: flag=: **Parameter `flag`**
-Turn on the flag.
-"#
-        .trim(),
+Turn on the flag."
+        ),
         report
     );
 }
@@ -6491,8 +6501,7 @@ Wrapper documentation. true",
     );
 }
 
-// Bug: https://github.com/pyrefly-org/pyrefly/issues/4057. Auto-import completion resolve shows
-// no documentation when the stub declares the symbol without a docstring.
+// https://github.com/pyrefly-org/pyrefly/issues/4057
 #[test]
 fn auto_import_completion_docstring_from_source_when_stub_has_none() {
     let main = r#"
@@ -6511,7 +6520,10 @@ buil
         .find(|item| item.label == "build")
         .expect("expected an auto-import completion for `build`");
     assert!(item.data.is_some(), "expected auto-import data");
-    assert_eq!("(none)", item_documentation(&transaction, &handle, item));
+    assert_eq!(
+        "Build a packet.  \n  \n**Args:**  \n- **`flag`**: Turn on the flag.",
+        item_documentation(&transaction, &handle, item)
+    );
 }
 
 // Regression test for https://github.com/pyrefly-org/pyrefly/issues/1257.
