@@ -9,7 +9,6 @@ use std::iter;
 
 use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::DocRanges;
-use pyrefly_python::module::Module;
 use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::sys_info::SysInfo;
 use ruff_python_ast::AnyNodeRef;
@@ -44,11 +43,7 @@ pub(crate) struct AttributeContext {
 impl AttributeContext {
     /// Finds a module-level or class-level declaration with this exact name range, or a parameter
     /// with this name range that a caller can pass by keyword to such a function.
-    pub(crate) fn from_module(
-        module: &Module,
-        target_range: TextRange,
-    ) -> Option<AttributeContext> {
-        let ast = Ast::parse(module.contents(), module.source_type()).0;
+    pub(crate) fn from_ast(ast: &ModModule, target_range: TextRange) -> Option<AttributeContext> {
         let mut parents = Vec::new();
         Self::from_body(ast.body.as_slice(), &mut parents, target_range)
     }
@@ -332,6 +327,7 @@ fn definition_from_assignment(body: &[Stmt], attr_name: &Name) -> Option<(TextRa
 mod tests {
     use std::sync::Arc;
 
+    use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
     use ruff_python_ast::PySourceType;
@@ -351,7 +347,8 @@ mod tests {
         );
         let offset = stub.find("f(self)").unwrap();
         let range = TextRange::at(u32::try_from(offset).unwrap().into(), 1.into());
-        let context = AttributeContext::from_module(&stub_module, range).unwrap();
+        let stub_ast = Ast::parse(stub, stub_module.source_type()).0;
+        let context = AttributeContext::from_ast(&stub_ast, range).unwrap();
         let ast = Ast::parse(source, stub_module.source_type()).0;
         let (_, docstring) = definition_from_ast(
             &ast,

@@ -143,6 +143,26 @@ pub(crate) use self::quick_fixes::line_indent_and_start;
 use self::quick_fixes::move_module::MoveModuleMemberContext;
 pub(crate) use self::quick_fixes::types::LocalRefactorCodeAction;
 
+/// The ASTs that one request uses, so that it parses each module at most once.
+#[derive(Default)]
+pub(crate) struct ParsedModules(RefCell<SmallMap<ModulePath, Arc<ModModule>>>);
+
+impl ParsedModules {
+    /// The AST of `module`, which `Transaction::get_ast_or_parse_module` gets on the first use.
+    fn get(
+        &self,
+        transaction: &Transaction<'_>,
+        handle: &Handle,
+        module: &Module,
+    ) -> Arc<ModModule> {
+        self.0
+            .borrow_mut()
+            .entry(module.path().dupe())
+            .or_insert_with(|| transaction.get_ast_or_parse_module(handle, module))
+            .dupe()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum CalleeKind {
     /// A direct function call: `foo()`
@@ -2299,6 +2319,7 @@ impl<'a> Transaction<'a> {
                         handle,
                         &definition,
                         preference.include_interpreter_stdlib,
+                        &ParsedModules::default(),
                     )
                 {
                     return Some(executable);
@@ -2371,10 +2392,12 @@ impl<'a> Transaction<'a> {
         {
             return None;
         }
-        let context = AttributeContext::from_module(&definition.module, definition.range)?;
+        let parsed = ParsedModules::default();
+        let ast = parsed.get(self, &source_handle, &definition.module);
+        let context = AttributeContext::from_ast(&ast, definition.range)?;
         let name = Name::new(definition.module.code_at(definition.range));
         let (interface_module, range, doc_ranges) =
-            self.find_declaration_in_module(&interface_handle, &context, &name)?;
+            self.find_declaration_in_module(&interface_handle, &context, &name, &parsed)?;
         Some((
             TextRangeWithModule::new(interface_module, range),
             doc_ranges,
@@ -2384,12 +2407,13 @@ impl<'a> Transaction<'a> {
     /// Find the definition in the executable module that the interface definition at `definition`
     /// describes: the declaration with the same name in the same scope of the module that `handle`
     /// imports for the module name when executables are preferred. The result includes the
-    /// declaration documentation.
+    /// declaration documentation. `parsed` holds the modules that the lookup parses.
     fn find_corresponding_executable_definition(
         &self,
         handle: &Handle,
         definition: &TextRangeWithModule,
         include_interpreter_stdlib: bool,
+        parsed: &ParsedModules,
     ) -> Option<(TextRangeWithModule, DocRanges)> {
         if definition.module.path().style() != ModuleStyle::Interface {
             return None;
@@ -2405,11 +2429,64 @@ impl<'a> Transaction<'a> {
         if executable_handle.path().style() != ModuleStyle::Executable {
             return None;
         }
-        let context = AttributeContext::from_module(&definition.module, definition.range)?;
+        let ast = parsed.get(self, handle, &definition.module);
+        let context = AttributeContext::from_ast(&ast, definition.range)?;
         let name = Name::new(definition.module.code_at(definition.range));
         let (module, range, doc_ranges) =
-            self.find_declaration_in_module(&executable_handle, &context, &name)?;
+            self.find_declaration_in_module(&executable_handle, &context, &name, parsed)?;
         Some((TextRangeWithModule::new(module, range), doc_ranges))
+    }
+
+    /// The documentation of the source definition that the stub definition at `definition`
+    /// describes, with the module that holds it. A name that the stub module defines is imported
+    /// with source files preferred, and a class member is found with
+    /// `find_corresponding_executable_definition`. A class does not take the documentation of a
+    /// source definition that is not a class, such as a factory function. `parsed` holds the
+    /// modules that the lookup parses.
+    pub(crate) fn source_documentation(
+        &self,
+        handle: &Handle,
+        definition: &TextRangeWithModule,
+        parsed: &ParsedModules,
+    ) -> Option<(Module, DocRanges)> {
+        let TextRangeWithModule { module, range } = definition;
+        if !module.path().is_interface() {
+            return None;
+        }
+        let stub_handle = handle.for_module(module.name(), module.path().dupe());
+        let name = Name::new(module.code_at(*range));
+        let Some(ExportLocation::ThisModule(stub)) = self
+            .get_exports(&stub_handle)
+            .get(&name)
+            .filter(|location| {
+                matches!(location, ExportLocation::ThisModule(export) if export.location == *range)
+            })
+            .cloned()
+        else {
+            let (source, doc_ranges) =
+                self.find_corresponding_executable_definition(handle, definition, true, parsed)?;
+            return Some((source.module, doc_ranges));
+        };
+        let (source_handle, _, source) = self.resolve_named_import(
+            handle,
+            module.name(),
+            name,
+            FindPreference {
+                prefer_pyi: false,
+                include_interpreter_stdlib: true,
+                ..FindPreference::default()
+            },
+        )?;
+        let is_class = |export: &Export| {
+            matches!(
+                export.symbol_kind,
+                Some(SymbolKind::Class | SymbolKind::Enum)
+            )
+        };
+        if is_class(&stub) && !is_class(&source) {
+            return None;
+        }
+        Some((self.get_module_info(&source_handle)?, source.doc_ranges))
     }
 
     /// The stub or source declaration that a reference search from `definition` also searches, so
@@ -2440,10 +2517,12 @@ impl<'a> Transaction<'a> {
                 // Resolving the module name with executables preferred can find the stub, for
                 // example for a `-stubs` package, so the lookup back searches the module of
                 // `definition` directly.
-                let context = AttributeContext::from_module(&interface.module, interface.range)?;
+                let parsed = ParsedModules::default();
+                let ast = parsed.get(self, &handle, &interface.module);
+                let context = AttributeContext::from_ast(&ast, interface.range)?;
                 let name = Name::new(interface.module.code_at(interface.range));
                 let (module, range, _) =
-                    self.find_declaration_in_module(&handle, &context, &name)?;
+                    self.find_declaration_in_module(&handle, &context, &name, &parsed)?;
                 (interface, TextRangeWithModule::new(module, range))
             }
             ModuleStyle::Interface => {
@@ -2452,6 +2531,7 @@ impl<'a> Transaction<'a> {
                     &handle,
                     definition,
                     include_interpreter_stdlib,
+                    &ParsedModules::default(),
                 )?;
                 if !self.is_editable(&executable.module, &handle) {
                     return None;
@@ -2476,12 +2556,11 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         context: &AttributeContext,
         name: &Name,
+        parsed: &ParsedModules,
     ) -> Option<(Module, TextRange, DocRanges)> {
         let _ = self.get_exports(handle);
         let module = self.get_module_info(handle)?;
-        let ast = self
-            .get_ast(handle)
-            .unwrap_or_else(|| Ast::parse(module.contents(), module.source_type()).0.into());
+        let ast = parsed.get(self, handle, &module);
         let (range, doc_ranges) = definition_from_ast(
             ast.as_ref(),
             context,
@@ -5978,8 +6057,7 @@ impl<'a> Transaction<'a> {
         } else {
             vec![definition_range]
         };
-        // Many keywords resolve through the same modules, so parse each module once.
-        let asts: RefCell<HashMap<ModulePath, Arc<ModModule>>> = RefCell::default();
+        let parsed = ParsedModules::default();
         keywords
             .into_iter()
             .filter(|(keyword, callee_kind)| {
@@ -5988,12 +6066,7 @@ impl<'a> Transaction<'a> {
                     keyword,
                     callee_kind,
                     FindPreference::default(),
-                    |module| {
-                        asts.borrow_mut()
-                            .entry(module.path().dupe())
-                            .or_insert_with(|| self.get_ast_or_parse_module(handle, module))
-                            .dupe()
-                    },
+                    |module| parsed.get(self, handle, module),
                 )
                 .iter()
                 .any(|definition| {

@@ -80,6 +80,7 @@ use crate::state::lsp::FindDefinitionItemWithDocstring;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::IdentifierContext;
 use crate::state::lsp::IdentifierWithContext;
+use crate::state::lsp::ParsedModules;
 use crate::state::lsp::attribute_symbol_kind_from_type;
 use crate::state::state::Transaction;
 use crate::state::state::TransactionHandle;
@@ -584,6 +585,7 @@ fn docstring_for_class_object_type(
                 _ => None,
             })
     };
+    let definition = TextRangeWithModule::new(module.dupe(), qname.range());
     range
         .map(|range| Docstring(range, module))
         .and_then(nonempty_docstring)
@@ -592,25 +594,7 @@ fn docstring_for_class_object_type(
             if !qname.module_path().is_interface() || !qname.parent().is_toplevel() {
                 return None;
             }
-            let (implementation_handle, _, export) = transaction.resolve_named_import(
-                handle,
-                qname.module_name(),
-                qname.id().clone(),
-                FindPreference {
-                    prefer_pyi: false,
-                    include_interpreter_stdlib: true,
-                    ..FindPreference::default()
-                },
-            )?;
-            if !matches!(
-                export.symbol_kind,
-                Some(SymbolKind::Class | SymbolKind::Enum)
-            ) {
-                return None;
-            }
-            let range = export.doc_ranges.docstring()?;
-            let module = transaction.get_module_info(&implementation_handle)?;
-            nonempty_docstring(Docstring(range, module))
+            source_docstring(transaction, handle, &definition)
         })
 }
 
@@ -1479,6 +1463,17 @@ fn nonempty_docstring(docstring: Docstring) -> Option<Docstring> {
     docstring.has_content().then_some(docstring)
 }
 
+/// The docstring of the source definition that the stub definition at `definition` describes.
+fn source_docstring(
+    transaction: &Transaction<'_>,
+    handle: &Handle,
+    definition: &TextRangeWithModule,
+) -> Option<Docstring> {
+    let (module, doc_ranges) =
+        transaction.source_documentation(handle, definition, &ParsedModules::default())?;
+    nonempty_docstring(Docstring(doc_ranges.docstring()?, module))
+}
+
 fn docstring_for_func_def(
     transaction: &Transaction<'_>,
     handle: &Handle,
@@ -1600,19 +1595,22 @@ fn inherited_method_docstring(
                 .collect()
         })?;
     ancestors.into_iter().find_map(|ancestor| {
-        docstring_preferring_stub(FindPreference::default(), |preference| {
-            transaction
-                .find_attribute_definition_for_base_type(
-                    handle,
-                    preference,
-                    Type::ClassType(ancestor.clone()),
-                    &name,
-                )
-                .ok()?
-                .into_vec()
-                .into_iter()
-                .next()
-        })
+        let item = transaction
+            .find_attribute_definition_for_base_type(
+                handle,
+                FindPreference::default(),
+                Type::ClassType(ancestor),
+                &name,
+            )
+            .ok()?
+            .into_vec()
+            .into_iter()
+            .next()?;
+        let definition = TextRangeWithModule::new(item.module, item.definition_range);
+        item.doc_ranges
+            .docstring()
+            .and_then(|range| nonempty_docstring(Docstring(range, definition.module.dupe())))
+            .or_else(|| source_docstring(transaction, handle, &definition))
     })
 }
 
