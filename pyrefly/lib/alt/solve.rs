@@ -5502,7 +5502,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     )
                 }
             }
-            Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => match_args,
+            Type::Any(style) if style.is_error() => match_args,
             _ => self.error_with_context(
                 errors,
                 range,
@@ -5755,13 +5755,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         ),
                     );
                 }
-                Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => self
-                    .error_unknown_from_error(
-                        errors,
-                        name_range,
-                        expr.range(),
-                        format!("The type of `{name}`"),
-                    ),
+                Type::Any(style) if style.is_error() => self.error_unknown_from_error(
+                    errors,
+                    name_range,
+                    expr.range(),
+                    format!("The type of `{name}`"),
+                ),
                 Type::Any(AnyStyle::Explicit) => {
                     self.error_explicit_any_use(errors, name_range, format!("The type of `{name}`"))
                 }
@@ -6140,13 +6139,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             .to_owned(),
                     );
                 }
-                Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => self
-                    .error_unknown_from_error(
-                        errors,
-                        range,
-                        range,
-                        "The type of the returned value",
-                    ),
+                Type::Any(style) if style.is_error() => self.error_unknown_from_error(
+                    errors,
+                    range,
+                    range,
+                    "The type of the returned value",
+                ),
                 Type::Any(AnyStyle::Explicit) => {
                     self.error_explicit_any_use(errors, range, "The type of the returned value")
                 }
@@ -8020,7 +8018,35 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
         match update {
-            DeleteFacetUpdate::Clear(facets) => type_info.update_for_assignment(&facets, None),
+            DeleteFacetUpdate::Clear(facets) => {
+                type_info.update_for_assignment(&facets, None);
+                // `del x.attr` undoes the `HasAttr["attr"]` that `hasattr(x, "attr")` intersected
+                // into the type of `x`, and `del x.y.attr` does the same for the facet `x.y`.
+                if let FacetKind::Attribute(attr) = facets.last() {
+                    let owner = &facets[..facets.len() - 1];
+                    let owner = Vec1::try_from_vec(owner.to_vec()).ok();
+                    let owner_ty = match &owner {
+                        None => type_info.ty().clone(),
+                        Some(owner) => owner
+                            .iter()
+                            .fold(type_info.clone(), |info, facet| {
+                                info.at_facet(facet, Type::any_implicit)
+                            })
+                            .into_ty(),
+                    };
+                    let without_has_attr = self.distribute_over_union(&owner_ty, |member| {
+                        let mut member = member.clone();
+                        member.remove_has_attr(self.stdlib, &|name| name == attr);
+                        member
+                    });
+                    if without_has_attr != owner_ty {
+                        type_info = match &owner {
+                            None => type_info.with_ty(without_has_attr),
+                            Some(owner) => type_info.with_narrow(owner, without_has_attr),
+                        };
+                    }
+                }
+            }
             DeleteFacetUpdate::InvalidateIndexes(facets) => {
                 type_info.invalidate_all_indexes_for_assignment(&facets)
             }
@@ -8049,7 +8075,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // results could preserve sharing by being represented as aliases.
         self.get_idx(fwd)
             .clone()
-            .map_ty(|ty| ty.promote_shallow(self.stdlib))
+            .map_ty(|ty| ty.promote_captured_read(self.stdlib))
     }
 
     pub(crate) fn binding_to_type_info(

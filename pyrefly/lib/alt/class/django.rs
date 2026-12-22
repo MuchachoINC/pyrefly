@@ -38,6 +38,7 @@ use ruff_python_ast::ExprCall;
 use ruff_python_ast::ExprStringLiteral;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
+use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use vec1::vec1;
 
@@ -56,9 +57,12 @@ use crate::alt::types::class_metadata::DjangoModelMetadata;
 use crate::alt::types::class_metadata::DjangoRestFrameworkSerializerKind;
 use crate::alt::types::class_metadata::DjangoReverseRelationIndex;
 use crate::alt::types::instance::Instance;
+use crate::binding::binding::Binding;
+use crate::binding::binding::BindingClass;
 use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::ClassFieldDefinition;
 use crate::binding::binding::ExprOrBinding;
+use crate::binding::binding::KeyClassField;
 use crate::binding::django::DjangoFieldInfo;
 use crate::error::collector::ErrorCollector;
 
@@ -156,6 +160,12 @@ const FROM_QUERYSET: Name = Name::new_static("from_queryset");
 const DESCRIPTOR_CLASS: Name = Name::new_static("descriptor_class");
 const ATTR_CLASS: Name = Name::new_static("attr_class");
 
+fn django_app_label(module: &ModuleName) -> Option<&str> {
+    let mut parts = module.as_str().rsplit('.');
+    parts.find(|part| *part == "models")?;
+    parts.next()
+}
+
 /// Find a keyword argument by name and return its value expression.
 fn find_keyword<'a>(call_expr: &'a ExprCall, name: &Name) -> Option<&'a Expr> {
     call_expr
@@ -181,6 +191,13 @@ enum DjangoRelationKind {
     ForeignKey,
     OneToOne,
     ManyToMany,
+}
+
+/// What to do when the field does not explicitly name its reverse accessor.
+enum DjangoDefaultRelatedName<'a> {
+    Implicit,
+    Literal(&'a str),
+    Suppressed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -304,7 +321,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Resolve a literal AUTH_USER_MODEL without importing Django at runtime.
     pub(crate) fn django_user_model(&self) -> Option<Class> {
-        let (settings, model_modules) = self.django_auth_config()?;
+        let settings = self.django_settings_module()?;
         self.exports.module_exists(settings).finding()?;
         let (app_label, model_name) =
             match self.try_get_from_export(settings, Name::new_static("AUTH_USER_MODEL")) {
@@ -325,12 +342,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             ModuleName::from_str(&format!("{app_label}.models"))
         };
-        let modules = iter::once(module).chain(model_modules.into_iter().filter_map(|module| {
-            let name = module.name();
-            let app = name.as_str().strip_suffix(".models")?.rsplit('.').next()?;
-            (app == app_label).then_some(name)
-        }));
-        for module in modules {
+        self.django_model_for_label(app_label, model_name, module)
+    }
+
+    fn django_model_for_label(
+        &self,
+        app_label: &str,
+        model_name: &str,
+        fallback_module: ModuleName,
+    ) -> Option<Class> {
+        let configured = self
+            .django_model_modules()
+            .filter(|module| django_app_label(module) == Some(app_label));
+        for module in configured.chain([fallback_module]) {
             if let Some(Type::ClassDef(cls)) =
                 self.try_get_from_export(module, Name::new(model_name))
                 && self.get_metadata_for_class(cls).is_django_model()
@@ -1165,18 +1189,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
 
         let base_type = if field_name.is_some()
+            && (self.is_foreign_key_like_field(field) || self.is_many_to_many_field(field))
             && let Some(e) = initial_value_expr
             && let Some(call_expr) = e.as_call_expr()
             && let Some(to_expr) = call_expr.arguments.find_argument_value("to", 0)
             && let Some(model_type) = self.resolve_target(to_expr, class)
         {
-            if self.is_foreign_key_like_field(field) {
-                Some((model_type.clone(), model_type))
-            } else if self.is_many_to_many_field(field) {
+            if self.is_many_to_many_field(field) {
                 return self.get_manager_type(model_type).map(|ty| (ty.clone(), ty));
-            } else {
-                None
             }
+            Some((model_type.clone(), model_type))
         } else {
             None
         };
@@ -1741,22 +1763,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some(self.class_def_to_instance_type(&model_type))
             }
             Expr::StringLiteral(ExprStringLiteral { value, .. }) => {
-                if value.to_str() == "self" {
-                    Some(self.instantiate(class))
-                } else {
-                    // Django string references may include an app label, but the imported model is
-                    // still looked up by its class name in the current module.
-                    let target = value.to_str();
-                    let class_name = Name::new(
-                        target
-                            .rsplit_once('.')
-                            .map_or(target, |(_, model_name)| model_name),
-                    );
-                    let module_name = class.module_name();
-
-                    self.try_get_from_export(module_name, class_name)
-                        .map(|model_type| self.class_def_to_instance_type(model_type))
+                let target = value.to_str();
+                if target == "self" {
+                    return Some(self.instantiate(class));
                 }
+                if let Some((app_label, model_name)) = target.rsplit_once('.') {
+                    return self
+                        .django_model_for_label(app_label, model_name, class.module_name())
+                        .map(|model| self.instantiate(&model));
+                }
+                self.try_get_from_export(class.module_name(), Name::new(target))
+                    .map(|model_type| self.class_def_to_instance_type(model_type))
             }
             // we may have to extend this function to handle different kinds of fields in the future
             _ => None,
@@ -1990,32 +2007,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Returns the primary key type of the related model.
-    fn get_foreign_key_id_type(&self, class: &Class, class_field: &ClassField) -> Option<Type> {
-        let field_type = class_field.ty();
-        if !matches!(&field_type, Type::ClassType(field)
-            if self.is_foreign_key_like_field(field.class_object()))
-        {
-            return None;
-        }
-
-        // Get the related model type from the field
-        let (ty, _) = self.get_django_field_types(&field_type, class, None, None)?;
-        let (related_cls, is_foreign_key_nullable) = match ty {
-            Type::Union(f) => {
-                // Nullable foreign key: extract the class type from the union
-                let cls = f.members.iter().find_map(|variant| match variant {
-                    Type::ClassType(cls) => Some(cls.clone()),
-                    _ => None,
-                })?;
-                (cls, true)
-            }
-            Type::ClassType(cls) => (cls, false),
-            _ => return None,
-        };
-
-        // Get the pk type from the related model and make it nullable if needed
-        let (pk_type, _) = self.get_pk_field_type(related_cls.class_object())?;
-        if is_foreign_key_nullable {
+    fn get_foreign_key_id_type(&self, field_type: &Type) -> Option<Type> {
+        let (ty, _) = self.django_field_instance_types(field_type)?;
+        let related_cls = ty.as_unions().iter().find_map(|variant| match variant {
+            Type::ClassType(cls) => Some(cls.class_object()),
+            _ => None,
+        })?;
+        let (pk_type, _) = self.get_pk_field_type(related_cls)?;
+        if ty.as_unions().iter().any(Type::is_none) {
             Some(self.union(pk_type, self.heap.mk_none()))
         } else {
             Some(pk_type)
@@ -2043,9 +2042,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // We use field names cached in metadata (detected during binding phase)
         // to avoid triggering type resolution during synthesis, which can cause cycles.
         for field_name in &django_metadata.foreign_key_like_fields {
-            if let Some(class_field) = self.get_field_from_current_class_only(cls, field_name)
-                && let Some(fk_id_type) = self.get_foreign_key_id_type(cls, class_field)
+            let Some(class_field) = self.get_field_from_current_class_only(cls, field_name) else {
+                continue;
+            };
+            let field_type = class_field.ty();
+            if let Type::ClassType(field) = &field_type
+                && self.is_foreign_key_like_field(field.class_object())
             {
+                let fk_id_type = self
+                    .get_foreign_key_id_type(&field_type)
+                    .unwrap_or_else(|| self.heap.mk_any_implicit());
                 let id_field_name = Name::new(format!("{}_id", field_name));
                 fields.insert(id_field_name, ClassSynthesizedField::new(fk_id_type));
             }
@@ -2085,6 +2091,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if !self.get_metadata_for_class(source_class).is_django_model() {
                 continue;
             }
+            let default_related_name = self.django_model_related_name_default(source_class);
 
             for field_idx in &candidate_class.fields {
                 let binding = self.bindings().get(*field_idx);
@@ -2118,9 +2125,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     continue;
                 }
-                let Some(related_name) =
-                    self.django_related_name(call_expr, source_class, relation_kind)
-                else {
+                let Some(related_name) = self.django_related_name(
+                    call_expr,
+                    source_class,
+                    relation_kind,
+                    &default_related_name,
+                ) else {
                     continue;
                 };
                 let Some(related_type) =
@@ -2176,20 +2186,103 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    fn django_model_related_name_default(&self, model: &Class) -> DjangoDefaultRelatedName<'_> {
+        let bindings = self.bindings();
+        let field_definition = |class, name| {
+            let key = KeyClassField(class, Name::new_static(name));
+            let idx = bindings.key_to_idx_hashed_opt(Hashed::new(&key))?;
+            Some(&bindings.get(idx).definition)
+        };
+        // Read only the model's own nested Meta and its final class-body bindings.
+        // In particular, don't resolve an inherited Meta or solve any field types here.
+        let Some(ClassFieldDefinition::NestedClass { definition }) =
+            field_definition(model.index(), "Meta")
+        else {
+            return DjangoDefaultRelatedName::Implicit;
+        };
+        let Binding::ClassDef(meta_idx, _) = bindings.get(*definition) else {
+            return DjangoDefaultRelatedName::Implicit;
+        };
+        let BindingClass::ClassDef(meta) = bindings.get(*meta_idx) else {
+            return DjangoDefaultRelatedName::Implicit;
+        };
+
+        let default_name = match field_definition(meta.def_index, "default_related_name") {
+            None
+            | Some(
+                ClassFieldDefinition::DeclaredByAnnotation { .. }
+                | ClassFieldDefinition::DefinedInMethod { .. },
+            ) => return DjangoDefaultRelatedName::Implicit,
+            Some(ClassFieldDefinition::AssignedInBody { value, .. }) => match value.as_ref() {
+                ExprOrBinding::Expr(Expr::NoneLiteral(_)) => {
+                    return DjangoDefaultRelatedName::Implicit;
+                }
+                ExprOrBinding::Expr(Expr::StringLiteral(lit)) if lit.value.is_empty() => {
+                    return DjangoDefaultRelatedName::Implicit;
+                }
+                ExprOrBinding::Expr(Expr::StringLiteral(lit)) => lit.value.to_str(),
+                _ => return DjangoDefaultRelatedName::Suppressed,
+            },
+            // A join of differing assignments doesn't retain a definite initializer.
+            Some(_) => return DjangoDefaultRelatedName::Suppressed,
+        };
+
+        match field_definition(meta.def_index, "abstract") {
+            None
+            | Some(
+                ClassFieldDefinition::DeclaredByAnnotation { .. }
+                | ClassFieldDefinition::DefinedInMethod { .. },
+            ) => DjangoDefaultRelatedName::Literal(default_name),
+            Some(ClassFieldDefinition::AssignedInBody { value, .. }) if matches!(value.as_ref(), ExprOrBinding::Expr(Expr::BooleanLiteral(lit)) if !lit.value) => {
+                DjangoDefaultRelatedName::Literal(default_name)
+            }
+            _ => DjangoDefaultRelatedName::Suppressed,
+        }
+    }
+
     fn django_related_name(
         &self,
         call_expr: &ExprCall,
         source_class: &Class,
         relation_kind: DjangoRelationKind,
+        default_related_name: &DjangoDefaultRelatedName<'_>,
     ) -> Option<Name> {
-        match find_keyword(call_expr, &RELATED_NAME) {
-            None | Some(Expr::NoneLiteral(_)) => {
+        let explicit_keyword = find_keyword(call_expr, &RELATED_NAME);
+        match explicit_keyword {
+            Some(Expr::StringLiteral(lit)) if !lit.value.is_empty() => {
+                return self.format_related_name(lit.value.to_str(), source_class, false);
+            }
+            None | Some(Expr::NoneLiteral(_) | Expr::StringLiteral(_)) => {}
+            _ => return None,
+        }
+        match default_related_name {
+            DjangoDefaultRelatedName::Implicit => {
                 Some(self.django_default_related_name(source_class, relation_kind))
             }
-            Some(Expr::StringLiteral(lit)) => {
-                self.format_related_name(lit.value.to_str(), source_class)
+            DjangoDefaultRelatedName::Literal(raw) => {
+                if explicit_keyword.is_none() {
+                    let has_unpacked_kwargs = call_expr
+                        .arguments
+                        .keywords
+                        .iter()
+                        .any(|kw| kw.arg.is_none());
+                    let has_starred_args = call_expr
+                        .arguments
+                        .args
+                        .iter()
+                        .any(|arg| arg.is_starred_expr());
+                    let has_positional_related_name = match relation_kind {
+                        DjangoRelationKind::ForeignKey => call_expr.arguments.args.len() > 2,
+                        DjangoRelationKind::ManyToMany => call_expr.arguments.args.len() > 1,
+                        DjangoRelationKind::OneToOne => false,
+                    };
+                    if has_unpacked_kwargs || has_starred_args || has_positional_related_name {
+                        return None;
+                    }
+                }
+                self.format_related_name(raw, source_class, true)
             }
-            _ => None,
+            DjangoDefaultRelatedName::Suppressed => None,
         }
     }
 
@@ -2208,28 +2301,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Name::new(name)
     }
 
-    fn format_related_name(&self, raw: &str, source_class: &Class) -> Option<Name> {
+    fn format_related_name(
+        &self,
+        raw: &str,
+        source_class: &Class,
+        is_default_related_name: bool,
+    ) -> Option<Name> {
         if raw.ends_with('+') {
             return None;
         }
 
         let class_name = source_class.name(self).as_str().to_lowercase();
         let mut substituted = raw.replace("%(class)s", &class_name);
-        if substituted.contains("%(app_label)s") {
+        if is_default_related_name {
+            substituted = substituted.replace("%(model_name)s", &class_name);
+        } else if substituted.contains("%(app_label)s") {
             let module_name = source_class.module_name();
-            let mut module_parts = module_name.as_str().rsplit('.');
-            let mut child = module_parts
-                .next()
-                .expect("rsplit always yields at least one element");
-            let mut app_label = None;
-            for parent in module_parts {
-                if child == "models" {
-                    app_label = Some(parent);
-                    break;
-                }
-                child = parent;
-            }
-            substituted = substituted.replace("%(app_label)s", &app_label?.to_lowercase());
+            let app_label = django_app_label(&module_name)?;
+            substituted = substituted.replace("%(app_label)s", &app_label.to_lowercase());
         }
 
         // Django rejects a related name that is not a valid identifier. This also discards

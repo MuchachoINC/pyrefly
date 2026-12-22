@@ -265,7 +265,7 @@ impl Transaction<'_> {
                 provided_arg_ranges,
             })
         } else {
-            answers.get_type_trace(callee_range).map(|t| {
+            self.get_type_trace(handle, callee_range).map(|t| {
                 let coerced = self.coerce_type_to_callable(handle, t);
                 // If the coerced type is an Overload, expand it into multiple signatures
                 // so signature help displays each overload separately.
@@ -322,13 +322,9 @@ impl Transaction<'_> {
         if provided_arg_ranges.is_empty() || callables.len() <= 1 {
             return callables;
         }
-        let answers = match self.get_answers(handle) {
-            Some(a) => a,
-            None => return callables,
-        };
         let arg_types: Vec<Option<Type>> = provided_arg_ranges
             .iter()
-            .map(|range| answers.get_type_trace(*range))
+            .map(|range| self.get_type_trace(handle, *range))
             .collect();
         if arg_types.iter().all(|t| t.is_none()) {
             return callables;
@@ -440,7 +436,7 @@ impl Transaction<'_> {
         handle: &Handle,
         callee_range: TextRange,
     ) -> Option<(DocRanges, Module)> {
-        let callee_type = self.get_answers(handle)?.get_type_trace(callee_range)?;
+        let callee_type = self.get_type_trace(handle, callee_range)?;
         let func_id = callee_type
             .toplevel_func_metadata()?
             .kind
@@ -589,9 +585,7 @@ impl Transaction<'_> {
                 let type_env = self.type_env(handle);
 
                 // Traces without receiver information fall back to the callee type.
-                let callee_type = self
-                    .get_answers(handle)
-                    .and_then(|ans| ans.get_type_trace(callee_range));
+                let callee_type = self.get_type_trace(handle, callee_range);
                 let is_constructor_call = callee_type.clone().is_some_and(is_constructor_call);
                 let consumes_receiver = is_constructor_call
                     || callee_type

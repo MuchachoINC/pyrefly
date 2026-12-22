@@ -939,6 +939,17 @@ pub(crate) fn find_import(
     find_import_with_mode(config, module, ImportLookupMode::TypeChecking, options)
 }
 
+/// Resolve the handle for a module installed by the test harness.
+pub fn find_import_for_test(config: &ConfigFile, module: ModuleName) -> ModulePath {
+    find_import(
+        config,
+        module,
+        FindImportOptions::new(&DirEntryCache::new()),
+    )
+    .finding()
+    .unwrap()
+}
+
 /// Find all legitimate imports that start with `module`
 pub(crate) fn find_import_prefixes(config: &ConfigFile, module: ModuleName) -> Vec<ModuleName> {
     let mut results = find_module_prefixes(

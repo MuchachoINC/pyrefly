@@ -711,6 +711,25 @@ def foo() -> str:
         Ok(())
     }
 
+    // A call in a lambda default is a call site of the callee.
+    #[test]
+    fn test_parameter_from_call_in_lambda_default() -> anyhow::Result<()> {
+        assert_annotations(
+            r#"
+def example(a):
+    return a
+g = lambda p=example(1): p
+"#,
+            r#"
+def example(a: int):
+    return a
+g = lambda p=example(1): p
+"#,
+            None,
+        );
+        Ok(())
+    }
+
     #[test]
     fn test_constructor_parameter() -> anyhow::Result<()> {
         let mut flags = InferFlags::default();

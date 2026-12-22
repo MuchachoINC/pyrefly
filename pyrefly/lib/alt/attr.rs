@@ -76,7 +76,6 @@ use crate::error::context::ErrorContext;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
 use crate::error::error::ErrorQuickFix;
-use crate::error::style::ErrorStyle;
 use crate::solver::solver::SubsetError;
 use crate::state::loader::FindError;
 use crate::state::loader::FindingOrError;
@@ -546,8 +545,10 @@ enum AttributeBase1 {
     LiteralString,
     LiteralAlias(Box<Type>),
     ClassInstance(ClassType),
-    /// A function with a precise `__wrapped__` attribute and ordinary function behavior.
-    WrappedFunction(ClassType, Type),
+    /// An instance of a class with one attribute that the class does not declare. For example, a
+    /// function with a precise `__wrapped__` attribute has ordinary function behavior plus
+    /// `__wrapped__`.
+    WithAttribute(ClassType, Name, Type),
     ClassObject(ClassBase),
     Module(ModuleType),
     /// Attribute access on a type parameter in a value position.
@@ -782,9 +783,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AttributeBase1::ClassInstance(class) => {
                 self.add_class_fields(class.class_object(), candidates);
             }
-            AttributeBase1::WrappedFunction(class, _) => {
+            AttributeBase1::WithAttribute(class, name, _) => {
                 self.add_class_fields(class.class_object(), candidates);
-                candidates.insert(Name::new_static("__wrapped__"));
+                candidates.insert(name.clone());
             }
             AttributeBase1::ClassObject(class_base) => {
                 self.add_class_fields(class_base.class_object(), candidates);
@@ -877,36 +878,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return lookup_result.internal_error.is_empty() && !lookup_result.found.is_empty();
         }
         false
-    }
-
-    /// Compute the narrowed attribute type for `hasattr` narrowing.
-    /// Returns `None` if the attribute exists on all union members (no narrowing needed).
-    /// Otherwise returns `Some(ty)` where `ty` is the union of attribute types from
-    /// members that have the attribute, plus `Any` for members that don't. This
-    /// preserves specific type information and ensures fixpoint convergence when
-    /// `hasattr` is used in loops with reassignment.
-    pub(crate) fn hasattr_narrow_type(
-        &self,
-        base: &Type,
-        attr_name: &Name,
-        range: TextRange,
-        errors: &ErrorCollector,
-    ) -> Option<Type> {
-        let attr_base = self.as_attribute_base(base.clone())?;
-        let lookup_result = self.lookup_attr(attr_base, attr_name);
-        if lookup_result.internal_error.is_empty() && lookup_result.not_found.is_empty() {
-            return None;
-        }
-        let suppress_errors = ErrorCollector::new(errors.module().clone(), ErrorStyle::Never);
-        let mut types = vec![self.heap.mk_any_implicit()];
-        for (found_attr, _, _) in lookup_result.found {
-            if let Ok(ty) =
-                self.resolve_get_access(attr_name, found_attr, range, &suppress_errors, None)
-            {
-                types.push(ty);
-            }
-        }
-        Some(self.unions(types))
     }
 
     /// Compute the get (i.e., read) type of a magic dunder attribute, if it can
@@ -1095,14 +1066,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn check_delattr(
         &self,
         attr_name: &Name,
-        not_found: NotFoundOn,
-        report_missing: bool,
+        base: AttributeBase1,
+        missing_attribute: Option<NotFoundOn>,
         range: TextRange,
         errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
     ) {
         let (delattr_found, delattr_not_found, delattr_error) = self
-            .lookup_magic_dunder_attr(not_found.attr_base1().to_attr_base(), &dunder::DELATTR)
+            .lookup_magic_dunder_attr(base.to_attr_base(), &dunder::DELATTR)
             .decompose();
         for (delattr_attr, _, _) in delattr_found {
             let result = self
@@ -1130,7 +1101,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
         }
-        if report_missing && !(delattr_not_found.is_empty() && delattr_error.is_empty()) {
+        if let Some(not_found) = missing_attribute
+            && !(delattr_not_found.is_empty() && delattr_error.is_empty())
+        {
             self.error_with_context(
                 errors,
                 range,
@@ -1575,41 +1548,52 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .add_to(self, errors, range, attr_name, todo_ctx);
             return;
         };
-        let (lookup_found, lookup_not_found, lookup_error) =
-            self.lookup_attr(attr_base, attr_name).decompose();
-        for not_found in lookup_not_found {
-            self.check_delattr(
-                attr_name,
-                not_found,
-                !narrowed_present,
-                range,
-                errors,
-                context,
-            );
-        }
-        for error in lookup_error {
-            error.add_to(self, errors, range, attr_name, todo_ctx);
-        }
-        for (attr, _, _) in lookup_found {
-            match attr {
-                // Attribute deletion bypasses `__getattr__` lookup and checks `__delattr__`
-                // If the attribute is not found, we fall back to `__delattr__`
-                Attribute::GetAttr(not_found, _, _)
-                | Attribute::ModuleFallback(not_found, _, _) => {
-                    self.check_delattr(
-                        attr_name,
-                        not_found,
-                        !narrowed_present,
-                        range,
-                        errors,
-                        context,
-                    );
-                }
-                Attribute::Simple(_) => {
-                    // Allow deleting most attributes for now, for compatibility with mypy.
-                }
-                Attribute::ClassAttribute(class_attr) => {
-                    self.check_class_attr_delete(class_attr, attr_name, range, errors, context);
+        // Look up each union member on its own, so that `__delattr__` is checked on the member
+        // that does not declare the attribute.
+        for base1 in attr_base.0 {
+            let (lookup_found, lookup_not_found, lookup_error) = self
+                .lookup_attr(base1.clone().to_attr_base(), attr_name)
+                .decompose();
+            for not_found in lookup_not_found {
+                self.check_delattr(
+                    attr_name,
+                    not_found.attr_base1(),
+                    (!narrowed_present).then_some(not_found),
+                    range,
+                    errors,
+                    context,
+                );
+            }
+            for error in lookup_error {
+                error.add_to(self, errors, range, attr_name, todo_ctx);
+            }
+            for (attr, found_on, _) in lookup_found {
+                match attr {
+                    // Attribute deletion bypasses `__getattr__` lookup and checks `__delattr__`
+                    // If the attribute is not found, we fall back to `__delattr__`
+                    Attribute::GetAttr(not_found, _, _)
+                    | Attribute::ModuleFallback(not_found, _, _) => {
+                        self.check_delattr(
+                            attr_name,
+                            not_found.attr_base1(),
+                            (!narrowed_present).then_some(not_found),
+                            range,
+                            errors,
+                            context,
+                        );
+                    }
+                    // The class does not declare this attribute, so deleting it calls `__delattr__`.
+                    Attribute::Simple(_)
+                        if matches!(found_on, AttributeBase1::WithAttribute(..)) =>
+                    {
+                        self.check_delattr(attr_name, base1.clone(), None, range, errors, context);
+                    }
+                    Attribute::Simple(_) => {
+                        // Allow deleting most attributes for now, for compatibility with mypy.
+                    }
+                    Attribute::ClassAttribute(class_attr) => {
+                        self.check_class_attr_delete(class_attr, attr_name, range, errors, context);
+                    }
                 }
             }
         }
@@ -2176,9 +2160,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.lookup_attr_static1((**protocol_base).clone(), attr_name, acc)
                 }
             }
-            AttributeBase1::WrappedFunction(class, wrapped) => {
-                if attr_name.as_str() == "__wrapped__" {
-                    acc.found_type(wrapped.clone(), base);
+            AttributeBase1::WithAttribute(class, name, ty) => {
+                if attr_name == name {
+                    acc.found_type(ty.clone(), base);
                 } else {
                     self.lookup_attr_static1(
                         AttributeBase1::ClassInstance(class.clone()),
@@ -2543,7 +2527,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
             AttributeBase1::ClassInstance(cls)
-            | AttributeBase1::WrappedFunction(cls, _)
+            | AttributeBase1::WithAttribute(cls, ..)
             | AttributeBase1::SelfType(cls)
             | AttributeBase1::EnumLiteral(LitEnum { class: cls, .. })
             | AttributeBase1::Quantified(_, cls)
@@ -2976,7 +2960,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 } else {
                     self.stdlib.function_type().clone()
                 };
-                acc.push(AttributeBase1::WrappedFunction(class, (**wrapped).clone()));
+                acc.push(AttributeBase1::WithAttribute(
+                    class,
+                    Name::new_static("__wrapped__"),
+                    (**wrapped).clone(),
+                ));
             }
             Type::Callable(_) => acc.push(AttributeBase1::ClassInstance(
                 self.stdlib.function_type().clone(),
@@ -3139,6 +3127,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | Type::Falsy
             | Type::Truthy
             | Type::Ellipsis => {}
+            Type::HasAttr(name) => acc.push(AttributeBase1::WithAttribute(
+                self.stdlib.object().clone(),
+                name,
+                self.heap.mk_any_implicit(),
+            )),
         }
     }
 
@@ -3891,7 +3884,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             AttributeBase1::LiteralString
             | AttributeBase1::LiteralAlias(_)
-            | AttributeBase1::WrappedFunction(..)
+            | AttributeBase1::WithAttribute(..)
             | AttributeBase1::Module(_)
             | AttributeBase1::QuantifiedValue(_)
             | AttributeBase1::Any(_)
@@ -3930,12 +3923,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | AttributeBase1::Quantified(_, class) => {
                 self.completions_class_type(class, expected_attribute_name, res)
             }
-            AttributeBase1::WrappedFunction(class, _) => {
+            AttributeBase1::WithAttribute(class, name, _) => {
                 self.completions_class_type(class, expected_attribute_name, res);
-                let name = Name::new_static("__wrapped__");
-                if expected_attribute_name.is_none_or(|expected| *expected == name) {
+                if expected_attribute_name.is_none_or(|expected| expected == name) {
                     res.push(AttrInfo {
-                        name,
+                        name: name.clone(),
                         ty: None,
                         is_deprecated: false,
                         definition: AttrDefinition::Synthetic,

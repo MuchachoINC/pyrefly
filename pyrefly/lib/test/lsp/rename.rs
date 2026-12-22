@@ -3778,3 +3778,85 @@ main.py:6:     return renamed
 "#,
     );
 }
+
+// A lambda's defaults are evaluated where the lambda is created, so their reads of a name are its
+// references there.
+#[test]
+fn test_rename_a_name_read_in_a_lambda_default() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[("main.py", "foo = 1\nf = lambda p=foo: p\nprint(foo)\n")],
+            "foo"
+        ),
+        r#"From main.py:1:1, main.py:2:14, main.py:3:7:
+main.py:1: renamed = 1
+main.py:2: f = lambda p=renamed: p
+main.py:3: print(renamed)
+"#,
+    );
+}
+
+// An attribute access in a lambda default is a reference of the attribute.
+#[test]
+fn test_rename_an_attribute_read_in_a_lambda_default() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[(
+                "main.py",
+                "class C:\n    bar: int = 1\nfoo = C()\nf = lambda p=foo.bar: p\nprint(foo.bar)\n",
+            )],
+            "bar"
+        ),
+        r#"From main.py:2:5, main.py:4:18, main.py:5:11:
+main.py:2:     renamed: int = 1
+main.py:4: f = lambda p=foo.renamed: p
+main.py:5: print(foo.renamed)
+"#,
+    );
+}
+
+// A keyword argument of a call in a lambda default is a reference of the parameter.
+#[test]
+fn test_rename_a_parameter_passed_by_keyword_in_a_lambda_default() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[(
+                "main.py",
+                "def foo(bar: int) -> int:\n    return bar\nf = lambda p=foo(bar=1): p\n",
+            )],
+            "bar"
+        ),
+        r#"From main.py:1:9, main.py:2:12, main.py:3:18:
+main.py:1: def foo(renamed: int) -> int:
+main.py:2:     return renamed
+main.py:3: f = lambda p=foo(renamed=1): p
+"#,
+    );
+}
+
+// Bug: rename should refuse here. A read in a class body after an `if` that sets the name in the
+// class on one branch reads the class's binding or, where the `if` does not set it, the module's,
+// so renaming either binding alone leaves a path where the read raises `NameError`. Find-references
+// lists the read for both bindings, and rename leaves it to the class's binding, which
+// go-to-definition goes to: renaming the module's binding together with the read would make the
+// read find the module's binding where the class sets the name.
+#[test]
+fn test_rename_a_name_that_a_class_body_may_read_from_the_module() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[(
+                "main.py",
+                "def c() -> bool: ...\nfoo = 0\nclass C:\n    if c():\n        foo = 1\n    print(foo)\nprint(foo)\n",
+            )],
+            "foo"
+        ),
+        r#"From main.py:2:1, main.py:7:7:
+main.py:2: renamed = 0
+main.py:7: print(renamed)
+
+From main.py:5:9, main.py:6:11:
+main.py:5:         renamed = 1
+main.py:6:     print(renamed)
+"#,
+    );
+}

@@ -1307,6 +1307,9 @@ pub enum Type {
     /// operand `x: A` of `x or y` is returned only when it is truthy, so it contributes
     /// `A & Truthy` to the result, and a later falsy narrow removes that member.
     Truthy,
+    /// Every value that has the named attribute. `hasattr(x, "attr")` narrows `x` by intersecting
+    /// it with this type.
+    HasAttr(Name),
     None,
 }
 
@@ -1361,7 +1364,7 @@ impl Visit for Type {
             Type::KwargsValue(x) => x.visit(f),
             Type::Type(x) | Type::LiteralAlias(x) => x.visit(f),
             Type::TypeForm(x) => x.visit(f),
-            Type::Ellipsis | Type::Falsy | Type::Truthy => {}
+            Type::Ellipsis | Type::Falsy | Type::Truthy | Type::HasAttr(_) => {}
             Type::Any(x) => x.visit(f),
             Type::Never(x) => x.visit(f),
             Type::TypeAlias(x) => x.visit(f),
@@ -1425,7 +1428,7 @@ impl VisitMut for Type {
             Type::KwargsValue(x) => x.visit_mut(f),
             Type::Type(x) | Type::LiteralAlias(x) => x.visit_mut(f),
             Type::TypeForm(x) => x.visit_mut(f),
-            Type::Ellipsis | Type::Falsy | Type::Truthy => {}
+            Type::Ellipsis | Type::Falsy | Type::Truthy | Type::HasAttr(_) => {}
             Type::Any(x) => x.visit_mut(f),
             Type::Never(x) => x.visit_mut(f),
             Type::TypeAlias(x) => x.visit_mut(f),
@@ -2527,9 +2530,38 @@ impl Type {
         }
     }
 
-    fn promote_one(ty: &mut Type, stdlib: &Stdlib) {
+    /// Drop precision that describes only the value of one expression: an implicit literal
+    /// becomes its class, and a truthiness marker from `x and y` or `x or y` is removed. This
+    /// does not recurse.
+    fn forget_value_precision(ty: &mut Type, stdlib: &Stdlib) {
         Self::promote_implicit_literal(ty, stdlib);
         Self::remove_truthiness_markers(ty);
+    }
+
+    /// Remove each `HasAttr` whose attribute satisfies `removes` from this type and from the
+    /// fallback of an intersection. An intersection left with one member becomes that member, and
+    /// a type left with no members becomes `object`. This does not recurse further.
+    pub fn remove_has_attr(&mut self, stdlib: &Stdlib, removes: &dyn Fn(&Name) -> bool) {
+        let is_removed = |m: &Type| matches!(m, Type::HasAttr(name) if removes(name));
+        let members = match self {
+            Type::HasAttr(name) if removes(name) => Vec::new(),
+            Type::Intersect(x) if x.0.iter().any(is_removed) => {
+                x.0.iter().filter(|m| !is_removed(m)).cloned().collect()
+            }
+            _ => return,
+        };
+        *self = match members.as_slice() {
+            [] => stdlib.object().clone().to_type(),
+            [member] => member.clone(),
+            _ => {
+                let Type::Intersect(x) = self else {
+                    unreachable!("only an intersection keeps two or more members")
+                };
+                x.0 = members;
+                x.1.remove_has_attr(stdlib, removes);
+                return;
+            }
+        };
     }
 
     fn promote_implicit_literal(ty: &mut Type, stdlib: &Stdlib) {
@@ -2554,29 +2586,38 @@ impl Type {
         }
     }
 
-    /// Like `promote` but only recurses into unions.
-    pub fn promote_shallow(mut self, stdlib: &Stdlib) -> Type {
+    /// Widen the type of a captured read: a read, in a nested scope, of a variable that an
+    /// enclosing scope defines. The enclosing scope may assign the variable again before the read
+    /// runs, so precision that describes the value of one assignment does not hold. A narrow that
+    /// the nested scope applies to the read still holds, so this keeps flow narrowing. This
+    /// recurses only into unions.
+    pub fn promote_captured_read(mut self, stdlib: &Stdlib) -> Type {
         match &mut self {
             Type::Union(union) => {
                 for member in &mut union.members {
-                    Self::promote_one(member, stdlib);
+                    Self::forget_value_precision(member, stdlib);
                 }
             }
-            _ => Self::promote_one(&mut self, stdlib),
+            _ => Self::forget_value_precision(&mut self, stdlib),
         }
         self
     }
 
     /// Widen an inferred type for a slot that later assignments can write, such as an attribute,
-    /// a container element or a solved type variable. This removes precision that describes only
-    /// the value of one expression: implicit literals become their class, and truthiness markers
-    /// are removed.
+    /// a container element or a solved type variable. Neither precision that describes only the
+    /// value of one expression nor narrowing that holds only at one point in the flow holds for
+    /// later writes, so this drops both.
     pub fn promote(mut self, stdlib: &Stdlib) -> Type {
         fn g(ty: &mut Type, f: &mut dyn FnMut(&mut Type)) {
             ty.recurse_mut(&mut |ty| g(ty, f));
             f(ty);
         }
-        g(&mut self, &mut |ty| Self::promote_one(ty, stdlib));
+        g(&mut self, &mut |ty| {
+            Self::forget_value_precision(ty, stdlib);
+            // Drop narrowing that holds only at one point in the flow: every `HasAttr` that a
+            // `hasattr` check added.
+            ty.remove_has_attr(stdlib, &|_| true);
+        });
         self
     }
 
@@ -2939,6 +2980,7 @@ impl Type {
             | Type::Materialization
             | Type::Falsy
             | Type::Truthy
+            | Type::HasAttr(_)
             | Type::None => false,
         })
     }

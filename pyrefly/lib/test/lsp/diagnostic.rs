@@ -609,3 +609,120 @@ from math import tau as my_tau
     let report = get_unused_import_diagnostics(&state, handle);
     assert_eq!(report, "Import `my_tau` may be unused");
 }
+
+// `import os as o` after `import os.path` binds `o` to the module, with the submodule that
+// `import os.path` loaded, so a use of `o` needs that import too.
+#[test]
+fn test_submodule_import_used_through_an_import_under_another_name() {
+    let code = r#"
+import os.path
+import os as o
+
+def check_exists(path: str) -> bool:
+    return o.path.exists(path)
+"#;
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, true);
+    let report = get_unused_import_diagnostics(&state, handles.get("main").unwrap());
+    assert_eq!(report, "No unused imports");
+}
+
+// A plain import gives an import under another name nothing, so it stays unused, also when an
+// import of a submodule before it is used, and an import of the same name uses it, unless it is
+// an import of the same module.
+#[test]
+fn test_plain_import_unused_through_an_import_under_another_name() {
+    for (code, expected) in [
+        (
+            "import typing\nimport typing as t\nt.Any\n",
+            "Import `typing` may be unused",
+        ),
+        (
+            "import os.path\nimport os\nimport os as o\no.path\n",
+            "Import `os` may be unused",
+        ),
+        ("import os\nimport os.path\nos\n", "No unused imports"),
+        (
+            "import os\nimport os\nos.getcwd()\n",
+            "Import `os` may be unused",
+        ),
+    ] {
+        let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, true);
+        let report = get_unused_import_diagnostics(&state, handles.get("main").unwrap());
+        assert_eq!(report, expected, "{code}");
+    }
+}
+
+/// The positions of the module's imports that may be unused, in source order.
+fn unused_import_positions(code: &str) -> String {
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, false);
+    let transaction = state.transaction();
+    let answers = transaction
+        .get_answers(handles.get("main").unwrap())
+        .unwrap();
+    let bindings = answers.bindings();
+    let module = bindings.module();
+    let mut ranges: Vec<_> = bindings
+        .unused_imports()
+        .iter()
+        .map(|unused| unused.range)
+        .collect();
+    ranges.sort_by_key(|range| range.start());
+    ranges
+        .iter()
+        .map(|range| module.display_pos(range.start()).to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// An import of a module that an earlier import already bound the name to, before anything read the
+// name, replaces the earlier import: the earlier one is unused, unless a read reaches it anyway.
+#[test]
+fn test_import_of_the_same_module_again_is_unused() {
+    for (code, expected) in [
+        ("import os\nimport os\nos.getcwd()\n", "1:8"),
+        ("import os.path\nimport os.path\nos.path.join\n", "1:8"),
+        ("import os as o\nimport os as o\no.getcwd()\n", "1:14"),
+        // A read between the imports reads the first.
+        ("import os\nos.getcwd()\nimport os\nos.getcwd()\n", ""),
+        // An import of a submodule adds it to the module, so the earlier import stays used.
+        ("import os\nimport os.path\nos.getcwd()\n", ""),
+        // The read after the `if` reads the first import where the `if` does not run.
+        ("import os\nif bool():\n    import os\nos.getcwd()\n", ""),
+        // An import on one branch of an `if` does not replace one on the other, which no path runs
+        // after it: with no read, only the later one is reported, as the last import of the name.
+        (
+            "if bool():\n    import os.path\nelse:\n    import os.path\n",
+            "4:12",
+        ),
+        (
+            "if bool():\n    import os.path\nelse:\n    import os.path\nos.path\n",
+            "",
+        ),
+        // A function's read sees every definition of the name, as a call between the imports
+        // would use the first, so the first stays used even where the function runs after both.
+        ("import os\nimport os\ndef f():\n    return os\nf()\n", ""),
+        // A read through an alias of the module between the imports uses the submodule that the
+        // first import adds, and nothing reads after the second.
+        (
+            "import os as o\nimport os.path\no.path\nimport os.path\n",
+            "4:8",
+        ),
+        // At runtime, an import in a `TYPE_CHECKING` suite does not replace one outside it.
+        (
+            "from typing import TYPE_CHECKING\nimport os\nif TYPE_CHECKING:\n    import os\nos.getcwd()\n",
+            "",
+        ),
+        (
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import os\n    import os\nos.getcwd()\n",
+            "3:12",
+        ),
+        // An `import os as o` after both has the submodule of the first `import os.path`, which
+        // the second adds nothing to.
+        (
+            "import os.path\nimport os.path\nimport os as o\no.path\n",
+            "1:8",
+        ),
+    ] {
+        assert_eq!(unused_import_positions(code), expected, "{code}");
+    }
+}

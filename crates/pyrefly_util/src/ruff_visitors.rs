@@ -85,7 +85,12 @@ impl VisitMut for Expr {
                 f(&mut x.right);
             }
             Expr::UnaryOp(x) => f(&mut x.operand),
-            Expr::Lambda(x) => f(&mut x.body),
+            // A lambda's parameters have no annotations, so this visits its defaults, which come
+            // before its body in source order.
+            Expr::Lambda(x) => {
+                x.parameters.recurse_mut(f);
+                f(&mut x.body);
+            }
             Expr::If(x) => {
                 f(&mut x.test);
                 f(&mut x.body);
@@ -259,7 +264,12 @@ impl Visit for Expr {
                 f(&x.right);
             }
             Expr::UnaryOp(x) => f(&x.operand),
-            Expr::Lambda(x) => f(&x.body),
+            // A lambda's parameters have no annotations, so this visits its defaults, which come
+            // before its body in source order.
+            Expr::Lambda(x) => {
+                x.parameters.recurse(f);
+                f(&x.body);
+            }
             Expr::If(x) => {
                 f(&x.test);
                 f(&x.body);
@@ -403,6 +413,35 @@ impl Visit<Expr> for Parameters {
             }
         }
         walk_parameters(&mut X(f), self);
+    }
+}
+
+/// Visits what `impl Visit<Expr> for Parameters` visits, in the same order: each parameter's
+/// annotation and then its default, in source order.
+impl VisitMut<Expr> for Parameters {
+    fn recurse_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        let Parameters {
+            posonlyargs,
+            args,
+            vararg,
+            kwonlyargs,
+            kwarg,
+            ..
+        } = self;
+        for parameter in posonlyargs.iter_mut().chain(args) {
+            parameter.parameter.annotation.recurse_mut(f);
+            parameter.default.recurse_mut(f);
+        }
+        if let Some(vararg) = vararg {
+            vararg.annotation.recurse_mut(f);
+        }
+        for parameter in kwonlyargs {
+            parameter.parameter.annotation.recurse_mut(f);
+            parameter.default.recurse_mut(f);
+        }
+        if let Some(kwarg) = kwarg {
+            kwarg.annotation.recurse_mut(f);
+        }
     }
 }
 

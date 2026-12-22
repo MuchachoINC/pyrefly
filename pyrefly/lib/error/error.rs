@@ -662,11 +662,15 @@ impl Error {
             .start
             .line_within_cell()
             .get() as usize;
-        let primary = layout.primary.map(|range| {
-            let start = (range.start() - line_start).to_usize();
-            let end = cmp::min(start + range.len().to_usize(), source.len());
-            SerializableSpan { start, end }
-        });
+        // A name in a string annotation with escape sequences has a shifted range (see
+        // `Ast::is_exact_type_literal`), which may split a character.
+        let span = |start: usize, range: TextRange| SerializableSpan {
+            start: source.floor_char_boundary(start),
+            end: source.floor_char_boundary(start + range.len().to_usize()),
+        };
+        let primary = layout
+            .primary
+            .map(|range| span((range.start() - line_start).to_usize(), range));
         let secondary = layout
             .secondary
             .into_iter()
@@ -676,9 +680,8 @@ impl Error {
                     .start()
                     .to_usize()
                     .saturating_sub(line_start.to_usize());
-                let end = cmp::min(start + annotation.range.len().to_usize(), source.len());
-                (start <= end && end <= source.len())
-                    .then_some((SerializableSpan { start, end }, annotation.label.as_ref()))
+                (start <= source.len())
+                    .then(|| (span(start, annotation.range), annotation.label.as_ref()))
             })
             .collect();
         SnippetData {
@@ -806,7 +809,6 @@ pub(crate) fn lsp_severity(severity: ShownSeverity, has_tag: bool) -> Diagnostic
     }
 }
 
-#[cfg(test)]
 pub(crate) fn print_errors(project_root: &Path, errors: &[Error]) {
     let mut buf = Vec::new();
     {
@@ -1130,6 +1132,24 @@ mod tests {
                 "rendering in parallel should not change the output (verbose: {verbose})"
             );
         }
+    }
+
+    // The escape sequence shifts the range of the name after it to one that starts inside the `é`.
+    #[test]
+    fn test_render_error_whose_range_splits_a_character() {
+        let (state, handle) =
+            TestEnv::one("main", "class Aé[T]: ...\nx: \"\\x41é[ nope]\"\n").to_state();
+        let errors = state
+            .transaction()
+            .get_errors(&[handle("main")])
+            .collect_errors()
+            .ordinary;
+        let output = errors
+            .iter()
+            .map(|error| render_error(error, Path::new(""), true))
+            .collect::<String>();
+        assert!(output.contains("Could not find name `nope`"), "{output}");
+        assert!(output.contains("^"), "{output}");
     }
 
     #[test]

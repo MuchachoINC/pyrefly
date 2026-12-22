@@ -33,6 +33,7 @@ use pyrefly_util::lined_buffer::LineNumber;
 use pyrefly_util::thread_pool::in_thread_pool;
 use pyrefly_util::visit::Visit;
 use rayon::prelude::*;
+use regex::Regex;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::visitor::Visitor;
@@ -55,6 +56,7 @@ use crate::error::collector::ModuleDiagnostics;
 use crate::error::error::BaselineStatus;
 use crate::error::error::Error;
 use crate::error::error::ReportedError;
+use crate::error::error::print_errors;
 use crate::error::expectation::Expectation;
 use crate::error::legacy::BaselineErrors;
 use crate::error::style::ErrorStyle;
@@ -753,7 +755,6 @@ impl Errors {
             .collect()
     }
 
-    #[cfg(test)]
     pub(crate) fn collect_display_errors(&self) -> Vec<Error> {
         let errors = self.collect_errors();
         Self::merge_display_errors(errors.ordinary, errors.directives)
@@ -1092,6 +1093,41 @@ impl Errors {
     }
 }
 
+impl Errors {
+    pub(crate) fn check_var_leak(&self) -> anyhow::Result<()> {
+        // Match variable ids such as `@12`, but not source locations such as
+        // `@128:7-21` that qualified names in messages can carry.
+        let regex = Regex::new(r"@\d+(?:$|[^0-9:])").unwrap();
+        let errors = self.collect_errors();
+        for error in errors
+            .ordinary
+            .iter()
+            .chain(&errors.hints)
+            .chain(&errors.directives)
+            .chain(&errors.suppressed)
+            .chain(&errors.disabled)
+        {
+            let msg = error.msg();
+            if regex.is_match(&msg) {
+                return Err(anyhow::anyhow!(
+                    "{}:{}: variable ids leaked into error message: {}",
+                    error.path(),
+                    error.display_range(),
+                    msg,
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Check the expectations and diagnostic invariants of a `testcase!` invocation.
+pub fn check_testcase(errors: Errors) -> anyhow::Result<()> {
+    print_errors(Path::new(""), &errors.collect_display_errors());
+    errors.check_against_expectations()?;
+    errors.check_var_leak()
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
@@ -1118,7 +1154,6 @@ mod tests {
     use pyrefly_util::arc_id::ArcId;
     use pyrefly_util::fs_anyhow;
     use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
-    use regex::Regex;
     use ruff_text_size::Ranged;
     use tempfile::TempDir;
 
@@ -1134,34 +1169,6 @@ mod tests {
     use crate::state::require::Require;
     use crate::state::state::State;
     use crate::test::util::TestEnv;
-
-    impl Errors {
-        pub(crate) fn check_var_leak(&self) -> anyhow::Result<()> {
-            // Match variable ids such as `@12`, but not source locations such as
-            // `@128:7-21` that qualified names in messages can carry.
-            let regex = Regex::new(r"@\d+(?:$|[^0-9:])").unwrap();
-            let errors = self.collect_errors();
-            for error in errors
-                .ordinary
-                .iter()
-                .chain(&errors.hints)
-                .chain(&errors.directives)
-                .chain(&errors.suppressed)
-                .chain(&errors.disabled)
-            {
-                let msg = error.msg();
-                if regex.is_match(&msg) {
-                    return Err(anyhow::anyhow!(
-                        "{}:{}: variable ids leaked into error message: {}",
-                        error.path(),
-                        error.display_range(),
-                        msg,
-                    ));
-                }
-            }
-            Ok(())
-        }
-    }
 
     fn get_path(tdir: &TempDir) -> PathBuf {
         tdir.path().join("test.py")
@@ -1803,6 +1810,23 @@ def f(some_condition: bool):
     # pyrefly: ignore[unbound-name]
     bar = f"""The result is:
 {foo}"""
+"#;
+        let (errors, _tdir) = get_errors(contents);
+        let collected = errors.collect_errors();
+        let unused = errors.collect_unused_ignore_errors(&collected);
+        assert!(unused.is_empty());
+    }
+
+    // An error in a multi-line f-string in a lambda default is reported on the string's first line.
+    #[test]
+    fn test_used_ignore_multiline_fstring_in_lambda_default() {
+        let contents = r#"
+def f(some_condition: bool):
+    if some_condition:
+        foo = 1
+    # pyrefly: ignore[unbound-name]
+    bar = lambda p=f"""The result is:
+{foo}""": p
 "#;
         let (errors, _tdir) = get_errors(contents);
         let collected = errors.collect_errors();

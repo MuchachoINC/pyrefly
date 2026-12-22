@@ -2869,6 +2869,13 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             (Type::Overloaded(branches), u) => self.is_subset_overloaded(branches, u),
             (Type::Intersect(l), u) => any(l.0.iter(), |l| self.is_subset_eq(l, u)),
             (Type::Union(l_union), u) => all(l_union.members.iter(), |l| self.is_subset_eq(l, u)),
+            (l, Type::HasAttr(name)) => {
+                if self.type_order.has_attr(l, name) {
+                    Ok(())
+                } else {
+                    Err(SubsetError::Other)
+                }
+            }
             // Int <: Int - expand bound Vars, canonicalize, and compare for structural equality
             (Type::Int(s1), Type::Int(s2)) => {
                 // Expand any bound Vars in both expressions

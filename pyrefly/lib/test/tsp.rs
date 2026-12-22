@@ -6,5 +6,4 @@
  */
 
 #![cfg(test)]
-mod tsp_interaction;
 mod type_conversion;

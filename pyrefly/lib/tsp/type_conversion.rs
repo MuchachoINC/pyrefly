@@ -603,7 +603,9 @@ impl TypeConverter<'_> {
             PyreflyType::Materialization => builtin("unknown"),
 
             // --- `Falsy` and `Truthy` only appear inside an intersection, which converts to its fallback ---
-            PyreflyType::Falsy | PyreflyType::Truthy => builtin("unknown"),
+            PyreflyType::Falsy | PyreflyType::Truthy | PyreflyType::HasAttr(_) => {
+                builtin("unknown")
+            }
 
             // --- Type-level DSL calls are forced at function-call return boundaries ---
             PyreflyType::TypeLevelDslCall(_) => builtin("unknown"),

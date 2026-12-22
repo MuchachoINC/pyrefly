@@ -52,7 +52,6 @@ use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::AnyStyle;
 use pyrefly_types::types::Type;
-use pyrefly_util::gas::Gas;
 use pyrefly_util::lock::Mutex;
 use pyrefly_util::prelude::SliceExt;
 use pyrefly_util::prelude::VecExt;
@@ -83,6 +82,7 @@ use serde::Deserialize;
 use starlark_map::Hashed;
 use starlark_map::ordered_set::OrderedSet;
 use starlark_map::small_map::SmallMap;
+use starlark_map::small_set::SmallSet;
 use thiserror::Error;
 use vec1::Vec1;
 use vec1::vec1;
@@ -142,6 +142,26 @@ pub(crate) use self::quick_fixes::implement_abstract_members::MemberRenderer;
 pub(crate) use self::quick_fixes::line_indent_and_start;
 use self::quick_fixes::move_module::MoveModuleMemberContext;
 pub(crate) use self::quick_fixes::types::LocalRefactorCodeAction;
+
+/// The ASTs that one request uses, so that it parses each module at most once.
+#[derive(Default)]
+pub(crate) struct ParsedModules(RefCell<SmallMap<ModulePath, Arc<ModModule>>>);
+
+impl ParsedModules {
+    /// The AST of `module`, which `Transaction::get_ast_or_parse_module` gets on the first use.
+    fn get(
+        &self,
+        transaction: &Transaction<'_>,
+        handle: &Handle,
+        module: &Module,
+    ) -> Arc<ModModule> {
+        self.0
+            .borrow_mut()
+            .entry(module.path().dupe())
+            .or_insert_with(|| transaction.get_ast_or_parse_module(handle, module))
+            .dupe()
+    }
+}
 
 #[derive(Debug)]
 pub(crate) enum CalleeKind {
@@ -374,7 +394,6 @@ impl From<TypeCheckingMode> for pyrefly_config::resolve_unconfigured::Unconfigur
     }
 }
 
-const RESOLVE_EXPORT_INITIAL_GAS: Gas = Gas::new(100);
 pub(crate) const MIN_CHARACTERS_TYPED_AUTOIMPORT: usize = 3;
 
 /// Determines what to do when finding definitions. Do we continue searching, or stop somewhere intermediate?
@@ -494,6 +513,18 @@ pub(crate) struct ReferenceOptions {
     /// Include other assignments to the same symbol and the uses reaching those assignments.
     /// Value-sensitive consumers must disable this to keep references to one definition.
     pub(crate) include_reassignments: bool,
+    /// Include each read that the definition, or one of the other assignments, may be the value
+    /// of, also where go-to-definition from the read goes to another definition: after
+    /// `if c: def foo(): ...` and a call `foo()`, the call for both functions; after
+    /// `try: import foo` and `except ImportError: foo = None`, a read of `foo` for `foo = None`;
+    /// and a read in a class body that falls back to the module's binding where the class does
+    /// not set the name, for that binding. For now, the consumers that rewrite the ranges, rename
+    /// and inverting a boolean, leave such a read out and take a read only where its
+    /// go-to-definition goes to one of the definitions, until rename renames whole variables and
+    /// refuses where a read is shared with another variable's binding. A rewrite cannot take such
+    /// a read today: renaming the module's binding together with the class body's read would make
+    /// the read find the module's binding where the class sets the name.
+    pub(crate) include_shared_reads: bool,
 }
 
 impl ReferenceOptions {
@@ -507,6 +538,7 @@ impl ReferenceOptions {
             overridden_members: OverriddenMembers::Ignore,
             include_child_implementations: true,
             include_reassignments: true,
+            include_shared_reads: true,
         }
     }
 
@@ -536,6 +568,7 @@ impl ReferenceOptions {
             overridden_members: OverriddenMembers::IncludeAll,
             include_child_implementations: true,
             include_reassignments: true,
+            include_shared_reads: false,
         }
     }
 }
@@ -569,8 +602,7 @@ fn definition_matcher(
 /// built from it. Only strings whose source text is exactly their value are parsed: escapes
 /// or implicit concatenation shift the ranges of the names parsed from a string.
 pub(crate) fn exact_forward_ref(literal: &ExprStringLiteral, source: &str) -> Option<Expr> {
-    let part = literal.as_single_part_string()?;
-    if &source[part.content_range()] == part.as_str() {
+    if Ast::is_exact_type_literal(literal, source) {
         Ast::parse_type_literal(literal, source).ok()
     } else {
         None
@@ -1117,12 +1149,10 @@ impl<'a> Transaction<'a> {
         self.get_type_for_surface(handle, key)
     }
 
-    fn get_type_trace_for_surface(&self, handle: &Handle, range: TextRange) -> Option<Type> {
-        self.get_answers(handle)?.get_type_trace(range)
-    }
-
+    /// The type that the solver recorded for the expression at `range`. An IDE feature that has a
+    /// `Transaction` reads expression types through this method rather than from `Answers`.
     pub(crate) fn get_type_trace(&self, handle: &Handle, range: TextRange) -> Option<Type> {
-        self.get_type_trace_for_surface(handle, range)
+        self.get_answers(handle)?.get_type_trace(range)
     }
 
     /// The type recorded at `range`, or, when `range` is an attribute that is only
@@ -1130,7 +1160,7 @@ impl<'a> Transaction<'a> {
     /// a target, so the solver records no type for it, but the annotation says what
     /// a write there would have to produce.
     fn get_type_trace_or_declaration(&self, handle: &Handle, range: TextRange) -> Option<Type> {
-        if let Some(ty) = self.get_type_trace_for_surface(handle, range) {
+        if let Some(ty) = self.get_type_trace(handle, range) {
             return Some(ty);
         }
         let ast = self.get_ast(handle)?;
@@ -1267,7 +1297,7 @@ impl<'a> Transaction<'a> {
 
         for range in ranges {
             if prefer_result_type {
-                if let Some(ty) = self.get_type_trace_for_surface(handle, range) {
+                if let Some(ty) = self.get_type_trace(handle, range) {
                     return Some(ty);
                 }
                 if let Some(callable) = self.get_chosen_overload_trace_for_surface(handle, range) {
@@ -1277,7 +1307,7 @@ impl<'a> Transaction<'a> {
                 if let Some(callable) = self.get_chosen_overload_trace_for_surface(handle, range) {
                     return Some(callable);
                 }
-                if let Some(ty) = self.get_type_trace_for_surface(handle, range) {
+                if let Some(ty) = self.get_type_trace(handle, range) {
                     return Some(ty);
                 }
             }
@@ -1315,7 +1345,7 @@ impl<'a> Transaction<'a> {
             // The subject must be looked up by its whole range: a position inside it
             // resolves the leading token, which is the base (`obj` in `match obj.attr:`)
             // rather than the subject expression.
-            self.get_type_trace_for_surface(handle, subject_range)
+            self.get_type_trace(handle, subject_range)
         }
     }
 
@@ -1939,9 +1969,9 @@ impl<'a> Transaction<'a> {
     ) -> Option<(Handle, Name, Export)> {
         let original_name = name.clone();
         let mut m = module_name;
-        let mut gas = RESOLVE_EXPORT_INITIAL_GAS;
+        let mut visited = SmallSet::new();
         let mut name = name;
-        while !gas.stop() {
+        while visited.insert((m, name.clone())) {
             let (hop_handle, location) = match self
                 .lookup_export_location_with_pyi_fallback(handle, m, &name, preference)
             {
@@ -2056,7 +2086,7 @@ impl<'a> Transaction<'a> {
                 }
             }
         }
-        // Running out of gas means the re-exports form a cycle. Preferring source files can
+        // Reaching a name again means the re-exports form a cycle. Preferring source files can
         // create a cycle that the type checker never sees: `os.py` re-exports `getcwd` from
         // `posix`, which has only a stub, and `posix.pyi` re-exports it from `os`. Preferring
         // stubs resolves imports the way the type checker does, which avoids such cycles.
@@ -2289,6 +2319,7 @@ impl<'a> Transaction<'a> {
                         handle,
                         &definition,
                         preference.include_interpreter_stdlib,
+                        &ParsedModules::default(),
                     )
                 {
                     return Some(executable);
@@ -2361,10 +2392,12 @@ impl<'a> Transaction<'a> {
         {
             return None;
         }
-        let context = AttributeContext::from_module(&definition.module, definition.range)?;
+        let parsed = ParsedModules::default();
+        let ast = parsed.get(self, &source_handle, &definition.module);
+        let context = AttributeContext::from_ast(&ast, definition.range)?;
         let name = Name::new(definition.module.code_at(definition.range));
         let (interface_module, range, doc_ranges) =
-            self.find_declaration_in_module(&interface_handle, &context, &name)?;
+            self.find_declaration_in_module(&interface_handle, &context, &name, &parsed)?;
         Some((
             TextRangeWithModule::new(interface_module, range),
             doc_ranges,
@@ -2374,12 +2407,13 @@ impl<'a> Transaction<'a> {
     /// Find the definition in the executable module that the interface definition at `definition`
     /// describes: the declaration with the same name in the same scope of the module that `handle`
     /// imports for the module name when executables are preferred. The result includes the
-    /// declaration documentation.
+    /// declaration documentation. `parsed` holds the modules that the lookup parses.
     fn find_corresponding_executable_definition(
         &self,
         handle: &Handle,
         definition: &TextRangeWithModule,
         include_interpreter_stdlib: bool,
+        parsed: &ParsedModules,
     ) -> Option<(TextRangeWithModule, DocRanges)> {
         if definition.module.path().style() != ModuleStyle::Interface {
             return None;
@@ -2395,11 +2429,64 @@ impl<'a> Transaction<'a> {
         if executable_handle.path().style() != ModuleStyle::Executable {
             return None;
         }
-        let context = AttributeContext::from_module(&definition.module, definition.range)?;
+        let ast = parsed.get(self, handle, &definition.module);
+        let context = AttributeContext::from_ast(&ast, definition.range)?;
         let name = Name::new(definition.module.code_at(definition.range));
         let (module, range, doc_ranges) =
-            self.find_declaration_in_module(&executable_handle, &context, &name)?;
+            self.find_declaration_in_module(&executable_handle, &context, &name, parsed)?;
         Some((TextRangeWithModule::new(module, range), doc_ranges))
+    }
+
+    /// The documentation of the source definition that the stub definition at `definition`
+    /// describes, with the module that holds it. A name that the stub module defines is imported
+    /// with source files preferred, and a class member is found with
+    /// `find_corresponding_executable_definition`. A class does not take the documentation of a
+    /// source definition that is not a class, such as a factory function. `parsed` holds the
+    /// modules that the lookup parses.
+    pub(crate) fn source_documentation(
+        &self,
+        handle: &Handle,
+        definition: &TextRangeWithModule,
+        parsed: &ParsedModules,
+    ) -> Option<(Module, DocRanges)> {
+        let TextRangeWithModule { module, range } = definition;
+        if !module.path().is_interface() {
+            return None;
+        }
+        let stub_handle = handle.for_module(module.name(), module.path().dupe());
+        let name = Name::new(module.code_at(*range));
+        let Some(ExportLocation::ThisModule(stub)) = self
+            .get_exports(&stub_handle)
+            .get(&name)
+            .filter(|location| {
+                matches!(location, ExportLocation::ThisModule(export) if export.location == *range)
+            })
+            .cloned()
+        else {
+            let (source, doc_ranges) =
+                self.find_corresponding_executable_definition(handle, definition, true, parsed)?;
+            return Some((source.module, doc_ranges));
+        };
+        let (source_handle, _, source) = self.resolve_named_import(
+            handle,
+            module.name(),
+            name,
+            FindPreference {
+                prefer_pyi: false,
+                include_interpreter_stdlib: true,
+                ..FindPreference::default()
+            },
+        )?;
+        let is_class = |export: &Export| {
+            matches!(
+                export.symbol_kind,
+                Some(SymbolKind::Class | SymbolKind::Enum)
+            )
+        };
+        if is_class(&stub) && !is_class(&source) {
+            return None;
+        }
+        Some((self.get_module_info(&source_handle)?, source.doc_ranges))
     }
 
     /// The stub or source declaration that a reference search from `definition` also searches, so
@@ -2430,10 +2517,12 @@ impl<'a> Transaction<'a> {
                 // Resolving the module name with executables preferred can find the stub, for
                 // example for a `-stubs` package, so the lookup back searches the module of
                 // `definition` directly.
-                let context = AttributeContext::from_module(&interface.module, interface.range)?;
+                let parsed = ParsedModules::default();
+                let ast = parsed.get(self, &handle, &interface.module);
+                let context = AttributeContext::from_ast(&ast, interface.range)?;
                 let name = Name::new(interface.module.code_at(interface.range));
                 let (module, range, _) =
-                    self.find_declaration_in_module(&handle, &context, &name)?;
+                    self.find_declaration_in_module(&handle, &context, &name, &parsed)?;
                 (interface, TextRangeWithModule::new(module, range))
             }
             ModuleStyle::Interface => {
@@ -2442,6 +2531,7 @@ impl<'a> Transaction<'a> {
                     &handle,
                     definition,
                     include_interpreter_stdlib,
+                    &ParsedModules::default(),
                 )?;
                 if !self.is_editable(&executable.module, &handle) {
                     return None;
@@ -2466,12 +2556,11 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         context: &AttributeContext,
         name: &Name,
+        parsed: &ParsedModules,
     ) -> Option<(Module, TextRange, DocRanges)> {
         let _ = self.get_exports(handle);
         let module = self.get_module_info(handle)?;
-        let ast = self
-            .get_ast(handle)
-            .unwrap_or_else(|| Ast::parse(module.contents(), module.source_type()).0.into());
+        let ast = parsed.get(self, handle, &module);
         let (range, doc_ranges) = definition_from_ast(
             ast.as_ref(),
             context,
@@ -3038,11 +3127,10 @@ impl<'a> Transaction<'a> {
         // Look up the type of an expression, distinguishing "no answers"
         // from "answers available but no type trace for this range."
         let type_at = |range: TextRange| -> Result<Type, EmptyResponseReason> {
-            let answers = self
-                .get_answers(handle)
-                .ok_or(EmptyResponseReason::AnswersNotFound)?;
-            answers
-                .get_type_trace(range)
+            if self.get_answers(handle).is_none() {
+                return Err(EmptyResponseReason::AnswersNotFound);
+            }
+            self.get_type_trace(handle, range)
                 .ok_or(EmptyResponseReason::TypeTraceNotFound)
         };
 
@@ -3285,11 +3373,11 @@ impl<'a> Transaction<'a> {
         name: &Name,
         preference: FindPreference,
     ) -> Result<Vec1<FindDefinitionItemWithDocstring>, EmptyResponseReason> {
-        let answers = self
-            .get_answers(handle)
-            .ok_or(EmptyResponseReason::AnswersNotFound)?;
-        let base_type = answers
-            .get_type_trace(base_range)
+        if self.get_answers(handle).is_none() {
+            return Err(EmptyResponseReason::AnswersNotFound);
+        }
+        let base_type = self
+            .get_type_trace(handle, base_range)
             .ok_or(EmptyResponseReason::TypeTraceNotFound)?;
         if let Ok(defs) = self.find_attribute_definition_for_base_type(
             handle,
@@ -3303,7 +3391,6 @@ impl<'a> Transaction<'a> {
             handle,
             name.as_str(),
             preference,
-            &answers,
             base_type,
             base_range,
         ) {
@@ -5370,7 +5457,10 @@ impl<'a> Transaction<'a> {
                 resolve_call_dunders: false,
                 ..Default::default()
             },
-            ReferenceOptions::textual_only(true),
+            ReferenceOptions {
+                include_shared_reads: true,
+                ..ReferenceOptions::textual_only(true)
+            },
         )
     }
 
@@ -5479,7 +5569,7 @@ impl<'a> Transaction<'a> {
                     handle,
                     definition_range,
                     definition_name,
-                    options.include_reassignments,
+                    options,
                 )
                 .unwrap_or_default(),
             DefinitionMetadata::VariableOrAttribute(_) => [
@@ -5493,7 +5583,7 @@ impl<'a> Transaction<'a> {
                     handle,
                     definition_range,
                     definition_name,
-                    options.include_reassignments,
+                    options,
                 )
                 .unwrap_or_default(),
             ]
@@ -5858,9 +5948,7 @@ impl<'a> Transaction<'a> {
         self.ad_hoc_solve(handle, "attribute_references", |solver| {
             let mut references = Vec::new();
             for (attribute, receiver_range) in attributes {
-                if let Some(answers) = self.get_answers(handle)
-                    && let Some(base_type) = answers.get_type_trace(*receiver_range)
-                {
+                if let Some(base_type) = self.get_type_trace(handle, *receiver_range) {
                     for (
                         AttrInfo {
                             name,
@@ -5969,8 +6057,7 @@ impl<'a> Transaction<'a> {
         } else {
             vec![definition_range]
         };
-        // Many keywords resolve through the same modules, so parse each module once.
-        let asts: RefCell<HashMap<ModulePath, Arc<ModModule>>> = RefCell::default();
+        let parsed = ParsedModules::default();
         keywords
             .into_iter()
             .filter(|(keyword, callee_kind)| {
@@ -5979,12 +6066,7 @@ impl<'a> Transaction<'a> {
                     keyword,
                     callee_kind,
                     FindPreference::default(),
-                    |module| {
-                        asts.borrow_mut()
-                            .entry(module.path().dupe())
-                            .or_insert_with(|| self.get_ast_or_parse_module(handle, module))
-                            .dupe()
-                    },
+                    |module| parsed.get(self, handle, module),
                 )
                 .iter()
                 .any(|definition| {
@@ -6001,91 +6083,137 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         definition_range: TextRange,
         expected_name: &Name,
-        include_reassignments: bool,
+        options: ReferenceOptions,
     ) -> Option<Vec<TextRange>> {
         let mut references = Vec::new();
-        if let Some(mod_module) = self.get_ast(handle) {
-            let mut definition_ranges = HashSet::from([definition_range]);
-            if include_reassignments
-                && let Some((_, declarations)) = self.declaration_group(handle, definition_range)
-            {
-                definition_ranges.extend(declarations);
-            }
-            references.extend(
-                definition_ranges
-                    .iter()
-                    .copied()
-                    .filter(|range| *range != definition_range),
-            );
-            let is_valid_key = |key: &Key| {
-                self.local_definition_range(handle, key)
-                    .is_some_and(|location| definition_ranges.contains(&location))
-            };
-            let answers = self.get_answers(handle);
-            if let Some(answers) = &answers {
-                let bindings = answers.bindings();
-                references.extend(bindings.dunder_all_entries().iter().filter_map(|entry| {
-                    (entry.id == *expected_name
-                        && bindings
-                            .dunder_all_binding(&entry.id)
-                            .is_some_and(is_valid_key))
-                    .then_some(entry.range)
-                }));
-            }
-            let preference = FindPreference {
-                import_behavior: ImportBehavior::StopAtRenamedImports,
-                prefer_pyi: false,
-                ..Default::default()
-            };
-            let walk = answers
-                .as_deref()
-                .map(|answers| RefCell::new(answers.bindings().use_def()));
-            let is_valid_use = |x: &ExprName| {
-                x.id() == expected_name
-                    && walk.as_ref().is_some_and(|walk| {
-                        self.find_export_for_read(
-                            &mut walk.borrow_mut(),
-                            handle,
-                            ShortIdentifier::expr_name(x),
-                            preference,
-                        )
-                        .is_some_and(|(def_handle, export)| {
-                            def_handle.path() == handle.path()
-                                && definition_ranges.contains(&export.location)
-                        })
-                    })
-            };
-            let module_info = self.get_module_info(handle);
-            // Only strings that mention the name can hold a forward reference to it.
-            let forward_ref = |x: &ExprStringLiteral| {
-                let source = module_info.as_ref()?.contents();
-                if x.value.to_str().contains(expected_name.as_str()) {
-                    exact_forward_ref(x, source)
-                } else {
-                    None
-                }
-            };
-            fn f(
-                x: &Expr,
-                is_valid_use: &impl Fn(&ExprName) -> bool,
-                forward_ref: &impl Fn(&ExprStringLiteral) -> Option<Expr>,
-                res: &mut Vec<TextRange>,
-            ) {
-                if let Expr::Name(x) = x
-                    && is_valid_use(x)
-                {
-                    res.push(x.range());
-                }
-                if let Expr::StringLiteral(x) = x
-                    && let Some(parsed) = forward_ref(x)
-                {
-                    f(&parsed, is_valid_use, forward_ref, res);
-                }
-                x.recurse(&mut |x| f(x, is_valid_use, forward_ref, res));
-            }
-            mod_module.visit(&mut |x| f(x, &is_valid_use, &forward_ref, &mut references));
+        let Some(answers) = self.get_answers(handle) else {
+            return Some(references);
+        };
+        let bindings = answers.bindings();
+        let mut definition_ranges = HashSet::from([definition_range]);
+        if options.include_reassignments
+            && let Some((_, declarations)) = self.declaration_group(handle, definition_range)
+        {
+            definition_ranges.extend(declarations);
         }
-
+        references.extend(
+            definition_ranges
+                .iter()
+                .copied()
+                .filter(|range| *range != definition_range),
+        );
+        let is_valid_key = |key: &Key| {
+            self.local_definition_range(handle, key)
+                .is_some_and(|location| definition_ranges.contains(&location))
+        };
+        references.extend(bindings.dunder_all_entries().iter().filter_map(|entry| {
+            (entry.id == *expected_name
+                && bindings
+                    .dunder_all_binding(&entry.id)
+                    .is_some_and(is_valid_key))
+            .then_some(entry.range)
+        }));
+        let index = answers.def_use_index();
+        let definition_key = |range: TextRange| {
+            bindings.key_to_idx_hashed_opt(Hashed::new(&Key::Definition(
+                ShortIdentifier::from_text_range(range),
+            )))
+        };
+        let assignments: Vec<Idx<Key>> = definition_ranges
+            .iter()
+            .copied()
+            .filter_map(definition_key)
+            .collect();
+        // The imports that bind the name, as `from m import x` does in `m`. An import under another
+        // name binds that name, whose reads are not references of this one.
+        let imports: Vec<Idx<Key>> = index
+            .imports()
+            .iter()
+            .copied()
+            .filter(|idx| {
+                matches!(
+                    bindings.get(*idx),
+                    Binding::Import(import)
+                        if import.name == *expected_name
+                            && !matches!(import.alias, ImportAlias::Renamed(_))
+                )
+            })
+            .collect();
+        // With the reads that other definitions share, a read counts when one of the definitions
+        // reaches it, from the module's def-use index. With the other assignments, so does a read
+        // that an import of the name reaches when the import resolves to one of them, as
+        // `from m import x` in `m` does, also through a module that re-exports `x`: such an import
+        // is another assignment of the name. A read also counts when its go-to-definition lands on
+        // one of the definitions, which is the only test without the shared reads. With the other
+        // assignments, the index finds every such read too, so the test is left out; without them,
+        // go-to-definition can go to a definition that the read does not reach: after `class X`
+        // and `X = decorate(X)`, a read of `X` goes to the class.
+        let shared: Vec<Idx<Key>> = if options.include_shared_reads {
+            let shared_imports = imports.iter().copied().filter(|idx| {
+                options.include_reassignments && is_valid_key(bindings.idx_to_key(*idx))
+            });
+            assignments.iter().copied().chain(shared_imports).collect()
+        } else {
+            Vec::new()
+        };
+        let test_go_to_definition = !options.include_shared_reads || !options.include_reassignments;
+        // Go-to-definition from a read lands on one of the definitions only when the read reaches
+        // one of them, an assignment of the name in the same scope, which can rebind a class that
+        // go-to-definition goes to, or an import of the name, which go-to-definition resolves.
+        let others: Vec<Idx<Key>> = if test_go_to_definition {
+            let scope = reference_assignment_group(bindings, expected_name, definition_range)
+                .into_iter()
+                .flat_map(|(static_range, branches)| {
+                    branches
+                        .iter()
+                        .map(|branch| branch.value_key)
+                        .chain(definition_key(static_range))
+                });
+            assignments
+                .iter()
+                .copied()
+                .chain(scope)
+                .chain(imports)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut reads: Vec<(ShortIdentifier, bool)> = shared
+            .iter()
+            .flat_map(|idx| index.uses(*idx).iter().map(|read| (*read, true)))
+            .chain(
+                others
+                    .iter()
+                    .flat_map(|idx| index.uses(*idx).iter().map(|read| (*read, false))),
+            )
+            .collect();
+        // The reads that the shared definitions reach come first among those at one position.
+        reads.sort_by_key(|(read, shared)| (read.range().start(), !shared));
+        reads.dedup_by_key(|(read, _)| read.range().start());
+        let preference = FindPreference {
+            import_behavior: ImportBehavior::StopAtRenamedImports,
+            prefer_pyi: false,
+            ..Default::default()
+        };
+        let mut walk = bindings.use_def();
+        // A type read from a docstring, or a name in a string whose escapes or parts shift the
+        // ranges of its names, is not a name in the source, so it is never a reference.
+        references.extend(
+            reads
+                .into_iter()
+                .filter(|(read, shared)| {
+                    !bindings.in_docstring_type(read.range())
+                        && !bindings.in_inexact_string(read.range())
+                        && (*shared
+                            || self
+                                .find_export_for_read(&mut walk, handle, *read, preference)
+                                .is_some_and(|(def_handle, export)| {
+                                    def_handle.path() == handle.path()
+                                        && definition_ranges.contains(&export.location)
+                                }))
+                })
+                .map(|(read, _)| read.range()),
+        );
         Some(references)
     }
 
@@ -7423,7 +7551,6 @@ mod tests {
     use crate::state::lsp::attribute_symbol_kind_from_type;
     use crate::state::lsp::reduce_symbol_matches;
     use crate::state::state::Transaction;
-    use crate::test::python_env::PythonTestWorkspace;
     use crate::test::python_env::TestPackage;
 
     fn symbol_match_with_path(
@@ -7667,15 +7794,13 @@ mod tests {
 
     #[test]
     fn test_get_editable_source_paths_finds_editable_package() {
-        let ws = PythonTestWorkspace::new();
+        let ws = tempfile::tempdir().unwrap();
         let pkg =
             TestPackage::flat_layout(ws.path().join("mypackage_source"), "mypackage", "1.0.0");
-        let venv = ws.create_venv(".venv");
-        venv.install_editable(&pkg);
+        let site_packages = ws.path().join("site-packages");
+        pkg.install_editable(&site_packages);
 
-        let result = Transaction::<'static>::get_editable_source_paths(&[venv
-            .site_packages()
-            .to_path_buf()]);
+        let result = Transaction::<'static>::get_editable_source_paths(&[site_packages]);
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0], pkg.project_root().to_path_buf());

@@ -9,8 +9,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Display;
-use std::iter;
 use std::mem;
+use std::ops::ControlFlow;
 use std::slice;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -157,18 +157,21 @@ use crate::binding::scope::FlowIdx;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::MutableCaptureError;
 use crate::binding::scope::NameReadInfo;
-use crate::binding::scope::ScopeTrace;
 use crate::binding::scope::Scopes;
 use crate::binding::scope::UnusedImport;
 use crate::binding::scope::UnusedParameter;
 use crate::binding::scope::UnusedVariable;
 use crate::binding::scope::fallback_builtin_modules;
 use crate::binding::scope::is_constant_name;
+use crate::binding::scope_table::BodyScope;
+use crate::binding::scope_table::BodyScopes;
+use crate::binding::scope_table::ScopeTable;
 use crate::binding::shape_comments::ShapeComments;
 use crate::binding::shape_type::ShapeDeclarations;
 use crate::binding::shape_type::TypeParameterBound;
 use crate::binding::stmt::LoopMentions;
 use crate::binding::table::TableKeyed;
+use crate::binding::use_def::submodule_imports;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
 use crate::error::style::ErrorStyle;
@@ -544,19 +547,6 @@ pub(crate) struct SlotEntry {
     pub(crate) class_idx: Idx<KeyClass>,
 }
 
-/// The body of a class or function, from its first statement to its last. The decorators,
-/// bases, signature and type parameters of the definition lie outside it.
-#[derive(Debug)]
-pub(crate) struct BodyScope {
-    pub(crate) range: TextRange,
-    /// The class whose body this is, or `None` for a function body.
-    pub(crate) class: Option<Idx<KeyClass>>,
-    /// The legacy type parameters of the definition, if it may have any.
-    pub(crate) legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
-    /// The index of the innermost body that contains this one.
-    parent: Option<u32>,
-}
-
 /// The signature of a definition that may have legacy type parameters: the parameters, return
 /// annotation and docstring of a function, the bases of a class, or the value of a type alias. A
 /// type variable read there is a type parameter of the definition if the definition declares it,
@@ -587,13 +577,15 @@ pub(crate) struct Bindings {
     annotated_metadata_ranges: Vec<TextRange>,
     /// Ranges of the types that were read from docstrings, sorted and non-overlapping.
     docstring_type_ranges: Vec<TextRange>,
+    /// Ranges of the strings parsed as types whose names do not have the ranges of their source,
+    /// sorted and non-overlapping.
+    inexact_string_ranges: Vec<TextRange>,
     /// Ranges of inactive code, sorted and non-overlapping.
     inactive_ranges: Vec<TextRange>,
     /// Each entry records an `__all__` name and its range without string delimiters.
     dunder_all_entries: Vec<Identifier>,
     dunder_slots_entries: Vec<SlotEntry>,
-    scope_trace: Option<ScopeTrace>,
-    /// Names `del`eted at module scope; retained outside the LSP `scope_trace`.
+    /// Names `del`eted at module scope.
     module_deletes: SmallSet<Name>,
     /// The merges that paths on which a name is unset pass through, read by deferred
     /// initialization checks.
@@ -629,9 +621,9 @@ pub(crate) struct Bindings {
     owned_lambda_params: SmallMap<Idx<Key>, Vec<LambdaParamId>>,
     /// Context-dependent parameter reads reached through forwards and narrowing joins.
     lambda_parameter_derived: OnceLock<FxHashMap<Idx<Key>, LambdaParamId>>,
-    /// The bodies of every class and of every function that may have legacy type parameters, in
-    /// source order (enclosing bodies before nested ones).
-    body_scopes: Vec<BodyScope>,
+    /// Every scope of the module, with the bodies of every class and of every function that may
+    /// have legacy type parameters.
+    scope_table: ScopeTable,
     /// The signatures of the definitions that use possible legacy type variables, sorted by
     /// start. Signatures never nest, so they are disjoint. Each type that an `__init__` reads
     /// from the docstring of its class is an entry of its own.
@@ -713,6 +705,8 @@ pub(crate) struct BindingsBuilder<'a> {
     pub(crate) annotated_metadata_ranges: Vec<TextRange>,
     /// Ranges of the types that were read from docstrings.
     pub(crate) docstring_type_ranges: Vec<TextRange>,
+    /// Ranges of the strings parsed as types whose names do not have the ranges of their source.
+    pub(crate) inexact_string_ranges: Vec<TextRange>,
     /// Ranges of code that follows an exit taken only because of a test of the environment, e.g.
     /// the code after `if sys.version_info < (3, 13): return`. See `Bindings::in_inactive_code`.
     inactive_ranges: Vec<TextRange>,
@@ -803,8 +797,8 @@ pub(crate) struct BindingsBuilder<'a> {
     /// For each class, the first declaration of each parameter name of the `__new__` and
     /// `__init__` in its body, except the receiver. Filled only with `linked_definitions`.
     constructor_parameters: SmallMap<Idx<KeyClass>, SmallMap<Name, TextRange>>,
-    /// See `BindingsInner::body_scopes`.
-    pub(crate) body_scopes: Vec<BodyScope>,
+    /// See `ScopeTable::body_scopes`.
+    pub(crate) body_scopes: BodyScopes,
     /// See `BindingsInner::signature_scopes`. Populated in binding order, sorted when finished.
     pub(crate) signature_scopes: Vec<SignatureScope>,
     /// Call bases of `class` statements, paired with their classes' definition indices.
@@ -923,6 +917,13 @@ impl Bindings {
     /// of the AST, so IDE features that find references by scanning the AST do not see it.
     pub(crate) fn in_docstring_type(&self, range: TextRange) -> bool {
         ranges_contain(&self.docstring_type_ranges, range)
+    }
+
+    /// Whether `range` lies inside a string parsed as a type whose names do not have the ranges that
+    /// they have in the source, such as a string with an escape sequence (see
+    /// `Ast::is_exact_type_literal`). Their reads are not where the names are in the source.
+    pub(crate) fn in_inexact_string(&self, range: TextRange) -> bool {
+        ranges_contain(&self.inexact_string_ranges, range)
     }
 
     /// Look up pre-computed class fields by `ClassDefId`. Returns `None` if the module has no class
@@ -1074,16 +1075,19 @@ impl Bindings {
 
     /// The class and function bodies that contain `range`, innermost first.
     pub(crate) fn body_scopes(&self, range: TextRange) -> impl Iterator<Item = &BodyScope> {
-        let range = self.shape_declarations.annotation_range(range);
-        // Bodies are recorded in source order and nest, so the last one that starts at or before
-        // `range` is the innermost body around it, or a body nested in one of those.
-        let scopes = &self.body_scopes;
-        let last = scopes
-            .partition_point(|scope| scope.range.start() <= range.start())
-            .checked_sub(1);
-        iter::successors(last, |i| scopes[*i].parent.map(|p| p as usize))
-            .map(|i| &scopes[i])
-            .filter(move |scope| scope.range.contains_range(range))
+        self.scope_table
+            .body_scopes(self.shape_declarations.annotation_range(range))
+    }
+
+    /// The innermost class whose statement contains `range`.
+    pub(crate) fn enclosing_class_statement(&self, range: TextRange) -> Option<Idx<KeyClass>> {
+        self.scope_table.enclosing_class_statement(range)
+    }
+
+    /// Every scope of the module, for tests.
+    #[cfg(test)]
+    pub(crate) fn scope_table(&self) -> &ScopeTable {
+        &self.scope_table
     }
 
     /// The legacy type parameters of the definition whose signature contains `range`, and
@@ -1196,21 +1200,15 @@ impl Bindings {
     }
 
     pub(crate) fn available_definitions(&self, position: TextSize) -> SmallSet<Idx<Key>> {
-        if let Some(trace) = &self.scope_trace {
-            trace.available_definitions(&self.table, position)
-        } else {
-            SmallSet::new()
-        }
+        self.scope_table.available_definitions(position)
     }
 
     /// Whether a name in `Store` context rebinds a name that an earlier definition in the same
-    /// scope binds. Without a scope trace, no definition counts as a redefinition.
+    /// scope binds. Without traces, no definition counts as a redefinition.
     pub(crate) fn is_redefinition(&self, name: &Name, range: TextRange) -> bool {
-        self.scope_trace.as_ref().is_some_and(|trace| {
-            trace
-                .first_definition_range(name, range.start())
-                .is_some_and(|first| first != range)
-        })
+        self.scope_table
+            .first_definition_range(name, range.start())
+            .is_some_and(|first| first != range)
     }
 
     /// Whether the definition of `name` at `range` rebinds an implicit module global, like
@@ -1220,10 +1218,9 @@ impl Bindings {
         ImplicitGlobal::implicit_globals(false)
             .find(|global| global.name().as_str() == name)
             .is_some_and(|global| {
-                self.scope_trace.as_ref().is_some_and(|trace| {
-                    trace.first_definition_range(global.name(), range.start())
-                        == Some(TextRange::default())
-                })
+                self.scope_table
+                    .first_definition_range(global.name(), range.start())
+                    == Some(TextRange::default())
             })
     }
 
@@ -1467,6 +1464,7 @@ impl Bindings {
             module_info: module_info.dupe(),
             annotated_metadata_ranges: Vec::new(),
             docstring_type_ranges: Vec::new(),
+            inexact_string_ranges: Vec::new(),
             inactive_ranges: Vec::new(),
             lookup,
             sys_info,
@@ -1519,7 +1517,7 @@ impl Bindings {
             linked_definitions: enable_trace.then(SmallMap::new),
             overload_chain_parameters: SmallMap::new(),
             constructor_parameters: SmallMap::new(),
-            body_scopes: Vec::new(),
+            body_scopes: BodyScopes::default(),
             signature_scopes: Vec::new(),
             call_base_classes: Vec::new(),
             class_field_definitions: SmallMap::new(),
@@ -1607,16 +1605,19 @@ impl Bindings {
             builder.record_used_imports_from_dunder_all_names(exported_names.iter());
         }
 
+        builder.mark_submodule_imports_used();
         let unused_imports = builder.scopes.take_unused_imports();
         builder.record_unused_imports(unused_imports);
+        let shadowed_imports = builder.scopes.take_shadowed_imports();
         let labels = builder.scopes.take_labels().into_boxed_slice();
         let written_facets = builder.scopes.take_written_facets().into_boxed_slice();
-        let (scope_trace, children, unset_nodes) = builder.scopes.finish();
+        let scope_rows = builder.scopes.take_scope_rows();
+        let (module_scope, unset_nodes, scope_names) = builder.scopes.finish();
 
         let exported = exports.exports(lookup);
         let is_typing_extensions = module_info.name() == ModuleName::typing_extensions();
         let mut exported_names = SmallSet::new();
-        for (name, exportable) in scope_trace.exportables().into_iter_hashed() {
+        for (name, exportable) in module_scope.exportables().into_iter_hashed() {
             let binding = match exportable {
                 Exportable::Initialized(key, Some(ann)) => {
                     BindingExport::AnnotatedForward(ann, key)
@@ -1659,7 +1660,10 @@ impl Bindings {
                 );
             }
         }
-        let module_deletes = scope_trace.module_deletes().clone();
+        let scope_table = ScopeTable::new(scope_rows, builder.body_scopes, scope_names, |key| {
+            builder.table.types.0.key_to_idx(key)
+        });
+        let module_deletes = module_scope.module_deletes().clone();
         let functools_wrapper_mutation = builder.table.insert(
             Key::FunctoolsWrapperMutation(x.range),
             Binding::FunctoolsWrapperMutation(builder.has_functools_wrapper_mutation),
@@ -1677,10 +1681,13 @@ impl Bindings {
                 Some(Class::new(module_key, class, known));
         }
         builder.metadata.finish();
+        // The errors are finished below, after the use-def walk finds the unused imports among the
+        // shadowed ones.
+        let errors = builder.errors;
         let mut bindings = Self {
             module_info,
             parse_errors,
-            binding_errors: builder.errors.finish(),
+            binding_errors: ModuleDiagnostics::default(),
             sys_info: builder.sys_info,
             table: builder.table,
             reads: builder.reads,
@@ -1688,14 +1695,10 @@ impl Bindings {
             module_ranges,
             annotated_metadata_ranges: merge_ranges(builder.annotated_metadata_ranges),
             docstring_type_ranges: merge_ranges(builder.docstring_type_ranges),
+            inexact_string_ranges: merge_ranges(builder.inexact_string_ranges),
             inactive_ranges: merge_ranges(builder.inactive_ranges),
             dunder_all_entries,
             dunder_slots_entries: Vec::new(),
-            scope_trace: if enable_trace {
-                Some(scope_trace.into_trace(children))
-            } else {
-                None
-            },
             module_deletes,
             unset_nodes,
             labels,
@@ -1712,7 +1715,7 @@ impl Bindings {
             lambda_yield_keys: builder.lambda_yield_keys,
             owned_lambda_params: builder.owned_lambda_params,
             lambda_parameter_derived: OnceLock::new(),
-            body_scopes: builder.body_scopes,
+            scope_table,
             signature_scopes: {
                 let mut signature_scopes = builder.signature_scopes;
                 signature_scopes.sort_by_key(|scope| scope.range.start());
@@ -1748,8 +1751,25 @@ impl Bindings {
                     .collect()
             })
             .collect();
+        let unused_shadowed_imports = bindings.unused_shadowed_imports(&shadowed_imports);
+        for import in &unused_shadowed_imports {
+            report_unused_import(&errors, import);
+        }
+        bindings.unused_imports.extend(unused_shadowed_imports);
+        bindings.binding_errors = errors.finish();
         bindings
     }
+}
+
+/// Reports `import` as possibly unused.
+fn report_unused_import(errors: &ErrorCollector, import: &UnusedImport) {
+    errors
+        .error_builder(
+            import.range,
+            ErrorKind::UnusedImport,
+            format!("Import `{}` may be unused", import.name),
+        )
+        .emit();
 }
 
 impl BindingTable {
@@ -2002,11 +2022,7 @@ impl<'a> BindingsBuilder<'a> {
 
     fn record_unused_imports(&mut self, unused: Vec<UnusedImport>) {
         for import in &unused {
-            self.error(
-                import.range,
-                ErrorKind::UnusedImport,
-                format!("Import `{}` may be unused", import.name),
-            );
+            report_unused_import(&self.errors, import);
         }
         self.unused_imports.extend(unused);
     }
@@ -2033,6 +2049,63 @@ impl<'a> BindingsBuilder<'a> {
     ) {
         self.lambda_yield_keys
             .push((range, yield_keys, yield_from_keys));
+    }
+
+    /// Marks as used the imports whose submodules a used import of their module under another name
+    /// has: after `import a.b` and `import a as c`, a use of `c` uses `import a.b` too, which `c.b`
+    /// needs.
+    /// Where `link`, the link of an import of `module` to the value of the name before it, leads
+    /// past the imports of the same module in the same suite of an `if` on the environment (see
+    /// `environment_suite`). Such an import adds nothing to the module that the later one binds the
+    /// name to: after `import os` and `import os`, a read of `os` does not need the first import,
+    /// and after `import a.b`, `import a` and `import a`, a read of `a` needs the last import and
+    /// `import a.b`, whose submodule it has. An import in a `TYPE_CHECKING` suite does not pass by
+    /// one outside it, which is the one in use at runtime, though the binder takes the suite as
+    /// running.
+    pub(crate) fn past_same_imports(
+        &self,
+        module: ModuleName,
+        mut link: Option<Idx<Key>>,
+    ) -> Option<Idx<Key>> {
+        while let Some(earlier) = link
+            && let Some(Binding::Module(earlier_module)) = self.idx_to_binding(earlier)
+            && earlier_module.0 == module
+            && self.environment_definitions.get(&earlier) == self.environment_suite.as_ref()
+        {
+            link = earlier_module.2;
+        }
+        link
+    }
+
+    fn mark_submodule_imports_used(&mut self) {
+        let mut submodules = Vec::new();
+        for range in self.scopes.used_module_imports() {
+            let key = Key::Definition(ShortIdentifier::from_text_range(range));
+            if let Some(idx) = self.table.get::<Key>().0.key_to_idx(&key)
+                && let Some(Binding::Module(module)) = self.idx_to_binding(idx)
+                && let Some(earlier) = module.2
+            {
+                // The module's flow is complete, so every value that a link leads to is bound. A
+                // value that is not is passed over, and the imports before it are not marked.
+                let binding = |idx| {
+                    let binding = self.idx_to_binding(idx);
+                    debug_assert!(
+                        binding.is_some(),
+                        "a link to an earlier import leads to a value with no binding"
+                    );
+                    binding
+                };
+                let _ = submodule_imports(binding, earlier, &mut |idx| {
+                    if let Key::Import(import) = self.idx_to_key(idx) {
+                        submodules.push((import.0.clone(), import.1));
+                    }
+                    ControlFlow::Continue(())
+                });
+            }
+        }
+        for (name, range) in submodules {
+            self.scopes.mark_module_import_used_at(&name, range);
+        }
     }
 
     fn record_used_imports_from_dunder_all_names<T>(&mut self, dunder_all_names: T)
@@ -4459,25 +4532,8 @@ impl<'a> BindingsBuilder<'a> {
         legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
     ) {
         if let (Some(first), Some(last)) = (body.first(), body.last()) {
-            let range = first.range().cover(last.range());
-            let scopes = &self.body_scopes;
-            debug_assert!(
-                scopes
-                    .last()
-                    .is_none_or(|scope| scope.range.start() <= range.start()),
-                "bodies are recorded in source order"
-            );
-            let parent = iter::successors(scopes.len().checked_sub(1), |i| {
-                scopes[*i].parent.map(|p| p as usize)
-            })
-            .find(|i| scopes[*i].range.contains_range(range))
-            .map(|i| i as u32);
-            self.body_scopes.push(BodyScope {
-                range,
-                class,
-                legacy_tparams,
-                parent,
-            });
+            self.body_scopes
+                .push(first.range().cover(last.range()), class, legacy_tparams);
         }
     }
 

@@ -19,6 +19,7 @@ use std::ops::DerefMut;
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering;
 use std::sync::atomic::fence;
@@ -94,6 +95,7 @@ use crate::binding::bindings::BindingTable;
 use crate::binding::bindings::Bindings;
 use crate::binding::metadata::BindingsMetadata;
 use crate::binding::table::TableKeyed;
+use crate::binding::use_def::DefUseIndex;
 use crate::dispatch_anyidx;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
@@ -467,6 +469,8 @@ pub(crate) struct Answers {
     lambda_param_types: CachePadded<Mutex<SmallMap<LambdaParamId, Type>>>,
     /// Validated costs refer only to published raw rows in this exact module and answer epoch.
     tuple_alias_costs: Mutex<SmallMap<TypeAliasIndex, TupleAliasCost>>,
+    /// The uses of each definition of the module, built when an IDE request first asks for them.
+    def_use_index: OnceLock<DefUseIndex>,
 }
 
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1632,6 +1636,7 @@ impl Answers {
             trace,
             lambda_param_types: CachePadded::new(Mutex::new(SmallMap::new())),
             tuple_alias_costs: Mutex::new(SmallMap::new()),
+            def_use_index: OnceLock::new(),
         }
     }
 
@@ -1657,6 +1662,12 @@ impl Answers {
 
     pub(crate) fn bindings(&self) -> &Bindings {
         &self.bindings
+    }
+
+    /// The uses of each definition of the module (see `DefUseIndex`), built on the first call.
+    pub(crate) fn def_use_index(&self) -> &DefUseIndex {
+        self.def_use_index
+            .get_or_init(|| self.bindings.def_use_index())
     }
 
     fn answer_slot<K: Keyed>(&self, idx: Idx<K>) -> &AnswerSlot<K::Answer>

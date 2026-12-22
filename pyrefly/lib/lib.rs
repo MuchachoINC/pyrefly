@@ -53,7 +53,7 @@ mod state;
 #[cfg(not(target_arch = "wasm32"))]
 mod stubgen;
 #[cfg(test)]
-mod test;
+pub mod test;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 mod tsp;
 
@@ -98,6 +98,8 @@ pub mod library {
                 pub use crate::commands::util;
                 pub use crate::error::error::SerializableError;
                 pub use crate::error::legacy::LegacyError;
+                pub use crate::lsp::non_wasm::code_lens::OverrideCodeLensRequest;
+                pub use crate::lsp::non_wasm::code_lens::OverrideCodeLensTargets;
                 pub use crate::lsp::non_wasm::connection::Connection;
                 pub use crate::lsp::non_wasm::external_provider::ExternalProvider;
                 pub use crate::lsp::non_wasm::external_provider::NoExternalProvider;
@@ -108,9 +110,11 @@ pub mod library {
                 pub use crate::lsp::non_wasm::protocol::Notification;
                 pub use crate::lsp::non_wasm::protocol::Request;
                 pub use crate::lsp::non_wasm::protocol::Response;
+                pub use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusChangedNotification;
                 pub use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusRequest;
                 pub use crate::lsp::wasm::provide_type::ProvideType;
                 pub use crate::module::bundled::BundledStub;
+                pub use crate::module::finder::find_import_for_test;
                 pub use crate::module::third_party::get_bundled_third_party;
                 pub use crate::module::typeshed::typeshed;
                 pub use crate::query::Query;
@@ -123,9 +127,11 @@ pub mod library {
                 pub use crate::query::TypeQueryStmtFunctionDef;
                 pub use crate::query::TypeQueryStmtWalker;
                 pub use crate::query::type_table::TypeTableResponseData;
+                pub use crate::state::errors::check_testcase;
                 pub use crate::state::load::FileContents;
                 pub use crate::state::require::Require;
                 pub use crate::state::require::RequireLevels;
+                pub use crate::state::semantic_tokens::SemanticTokensLegends;
                 pub use crate::state::state::CommittingTransaction;
                 pub use crate::state::state::State;
                 pub use crate::state::steps::Step;

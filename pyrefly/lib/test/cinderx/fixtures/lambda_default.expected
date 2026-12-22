@@ -1,0 +1,7 @@
+  7:13-16: typing.Type[builtins.int]
+  8:11-12: Literal[1] -> builtins.int
+  12:0-1: lambda_default.<lambda>(builtins.int) -> builtins.int
+  12:4-21: lambda_default.<lambda>(builtins.int) -> builtins.int
+  12:13-18: builtins.int
+  12:13-16: lambda_default.foo() -> builtins.int
+  12:20-21: builtins.int

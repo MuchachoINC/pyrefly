@@ -1,0 +1,16 @@
+# < definition scip-python python snapshot-util 0.1 main/__init__:
+
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+
+# A read of `foo` in a lambda default is an occurrence of `foo`.
+foo = 1
+#^^ definition  snapshot-util 0.1 main/foo.
+bar = lambda p=foo: p  # noqa: E731
+#^^ definition  snapshot-util 0.1 main/bar.
+#            ^ definition local 0
+#              ^^^ reference  snapshot-util 0.1 main/foo.
+#                   ^ reference local 0
+

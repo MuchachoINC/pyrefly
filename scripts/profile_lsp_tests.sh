@@ -21,7 +21,7 @@ LIST_TESTS=false
 TEST_FILTER=""
 
 # Target for the test binary
-TEST_TARGET="fbcode//pyrefly/pyrefly:pyrefly_library-unittest"
+TEST_TARGET="crates/pyrefly_lsp_test:pyrefly_lsp_interaction_tests"
 
 usage() {
     cat << EOF
@@ -112,30 +112,16 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Change to fbcode directory for Buck commands
-cd "$(dirname "$0")/../.."
-FBCODE_DIR="$(pwd)"
-REPO_ROOT="$(dirname "$FBCODE_DIR")"
-log_verbose "Working directory: $FBCODE_DIR"
-log_verbose "Repository root: $REPO_ROOT"
-
-# Build the test binary
+cd "$(dirname "$0")/.."
 log "Building test binary..."
-BUILD_OUTPUT=$(buck2 build @fbcode//mode/opt "$TEST_TARGET" --show-output 2>&1)
-log_verbose "Build output: $BUILD_OUTPUT"
+BINARY_PATH=$(buck2 --client-metadata id=pyrefly_profile_lsp_tests build \
+    @fbcode//mode/opt "$TEST_TARGET" --show-full-json-output | python3 -c "
+import json
+import sys
 
-# Extract the binary path from build output
-# Format: "fbcode//pyrefly/pyrefly:pyrefly_library-unittest buck-out/v2/gen/fbcode/.../pyrefly"
-BINARY_PATH=$(echo "$BUILD_OUTPUT" | grep -E "^$TEST_TARGET" | awk '{print $2}')
-
-if [[ -z "$BINARY_PATH" ]]; then
-    error "Failed to extract binary path from build output"
-fi
-
-# Convert to absolute path (buck-out is at repo root, not fbcode)
-if [[ ! "$BINARY_PATH" = /* ]]; then
-    BINARY_PATH="$REPO_ROOT/$BINARY_PATH"
-fi
+(binary,) = json.load(sys.stdin).values()
+print(binary)
+")
 
 log "Test binary: $BINARY_PATH"
 
@@ -150,11 +136,7 @@ TEST_ENV_FILE="$TEST_DIR/test_env.json"
 log_verbose "Looking for test_env.json at: $TEST_ENV_FILE"
 
 if [[ ! -f "$TEST_ENV_FILE" ]]; then
-    # Try alternative location patterns
-    TEST_ENV_FILE=$(find "$(dirname "$TEST_DIR")" -name "test_env.json" -type f 2>/dev/null | head -1)
-    if [[ -z "$TEST_ENV_FILE" || ! -f "$TEST_ENV_FILE" ]]; then
-        error "Could not find test_env.json"
-    fi
+    error "Could not find $TEST_ENV_FILE"
 fi
 
 log_verbose "Found test_env.json: $TEST_ENV_FILE"
@@ -178,7 +160,7 @@ for key, value in env.items():
 # Set up LD_LIBRARY_PATH for shared library dependencies.
 # Buck builds Rust tests with dynamically linked dependencies (e.g., Python libraries)
 # that must be discoverable at runtime when running outside of buck test.
-SHARED_LIBS_DIR="$TEST_DIR/__pyrefly__shared_libs_symlink_tree"
+SHARED_LIBS_DIR="$TEST_DIR/__${TEST_TARGET##*:}__shared_libs_symlink_tree"
 if [[ -d "$SHARED_LIBS_DIR" ]]; then
     export LD_LIBRARY_PATH="${SHARED_LIBS_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     log_verbose "LD_LIBRARY_PATH: $LD_LIBRARY_PATH"

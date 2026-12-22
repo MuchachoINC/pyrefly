@@ -180,11 +180,11 @@ impl lsp_types::Request for TypeErrorDisplayStatusRequest {
 /// Parameters of [`TypeErrorDisplayStatusChangedNotification`]. we have an
 /// empty struct here, since JSONRPC requires this to be an object or array.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-pub(crate) struct TypeErrorDisplayStatusChangedParams {}
+pub struct TypeErrorDisplayStatusChangedParams {}
 
 /// Tells the client that its cached [`TypeErrorDisplayStatusRequest`] response
 /// may be stale and should be re-requested.
-pub(crate) enum TypeErrorDisplayStatusChangedNotification {}
+pub enum TypeErrorDisplayStatusChangedNotification {}
 
 impl lsp_types::Notification for TypeErrorDisplayStatusChangedNotification {
     type Params = TypeErrorDisplayStatusChangedParams;

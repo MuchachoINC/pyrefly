@@ -6,6 +6,7 @@
  */
 
 mod flow;
+mod guarded;
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -13,7 +14,6 @@ use std::cmp::max;
 use std::fmt::Debug;
 use std::iter;
 use std::mem;
-use std::mem::Discriminant;
 use std::num::NonZeroU32;
 use std::slice;
 
@@ -48,7 +48,6 @@ use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtReturn;
 use ruff_python_ast::UnaryOp;
-use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::statement_visitor::StatementVisitor;
 use ruff_python_ast::statement_visitor::walk_stmt;
@@ -94,7 +93,6 @@ use crate::binding::binding::NNModuleRegistrations;
 use crate::binding::binding::NarrowUseLocation;
 use crate::binding::binding::SuppressedException;
 use crate::binding::binding::WrittenFacetsId;
-use crate::binding::bindings::BindingTable;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::CurrentIdx;
 use crate::binding::bindings::InitializationStatus;
@@ -109,7 +107,6 @@ use crate::binding::function::SelfAssignments;
 use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::ExcludedNonePair;
 use crate::binding::narrow::ExcludedNonePairs;
-use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::raises::Op;
 use crate::binding::raises::Raise;
@@ -121,6 +118,12 @@ use crate::binding::scope::flow::PathFacts;
 use crate::binding::scope::flow::RaiseKind;
 use crate::binding::scope::flow::RaisePoint;
 use crate::binding::scope::flow::ScopeFlow;
+use crate::binding::scope::guarded::FactTable;
+use crate::binding::scope::guarded::GuardedFacts;
+use crate::binding::scope_table::ScopeId;
+use crate::binding::scope_table::ScopeNamesBuilder;
+use crate::binding::scope_table::ScopeRows;
+use crate::binding::scope_table::ScopeTableKind;
 use crate::binding::stmt::LoopNames;
 use crate::export::definitions::Definition;
 use crate::export::definitions::DefinitionSites;
@@ -1035,22 +1038,8 @@ impl FacetWrites {
     }
 }
 
-/// `name` is initialized whenever `test` holds for `guard`, as long as `guard` still has
-/// the value `guard_value`.
-#[derive(Debug, Clone)]
-pub(crate) struct GuardedInitialization {
-    guard: Name,
-    test: AtomicNarrowOp,
-    guard_value: FlowIdx,
-    name: Name,
-    /// The branch value, if this fact also justifies type narrowing.
-    value: Option<GuardedValue>,
-    /// Whether a narrow has guaranteed `test` on every path to this point in the flow.
-    active: bool,
-}
-
 /// A branch value and the guard and merged assignment to which it applies.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct GuardedValue {
     guard: Idx<Key>,
     value: Idx<Key>,
@@ -1066,38 +1055,6 @@ pub(crate) struct GuardedBranch {
     /// assigns one.
     values: Vec<(Name, Option<Idx<Key>>)>,
 }
-
-/// Compares facts regardless of whether they are active. The cheap fields come first, so
-/// facts that differ in them never build their tests' keys.
-impl PartialEq for GuardedInitialization {
-    fn eq(&self, other: &Self) -> bool {
-        self.guard == other.guard
-            && self.guard_value == other.guard_value
-            && self.name == other.name
-            && self.test.is_same_value_test(&other.test)
-    }
-}
-
-impl GuardedInitialization {
-    /// What identifies the fact, regardless of whether it is active.
-    fn key(&self) -> GuardedInitializationKey<'_> {
-        (
-            &self.guard,
-            self.guard_value,
-            &self.name,
-            self.test
-                .value_test_key()
-                .expect("a guarded initialization's test is a value test"),
-        )
-    }
-}
-
-type GuardedInitializationKey<'a> = (
-    &'a Name,
-    FlowIdx,
-    &'a Name,
-    (Discriminant<AtomicNarrowOp>, Option<ComparableExpr<'a>>),
-);
 
 /// The most recent value for a name. Used in several cases:
 /// - Actual runtime assignments
@@ -1824,6 +1781,32 @@ struct ImportUsage {
     /// Skip reporting this import as unused. This is true for star imports
     /// and __future__ imports, which have side effects even if not explicitly used.
     skip_unused_check: bool,
+    /// What an `import` statement binds the name to, and the import's binding, which other imports
+    /// do not have.
+    module: Option<(ModuleImport, Idx<Key>)>,
+}
+
+/// The module that an `import` statement binds a name to, whether it binds it with `as`, and the
+/// innermost suite of an `if` on the environment that it is in (see
+/// `BindingsBuilder::environment_suite`). Two imports of a module are the same import when all
+/// three are the same: an import in a `TYPE_CHECKING` suite does not replace one outside it at
+/// runtime, though the binder takes the suite as running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModuleImport {
+    pub(crate) module: ModuleName,
+    pub(crate) alias: bool,
+    pub(crate) environment_suite: Option<TextRange>,
+}
+
+/// An `import` statement whose name the same import bound again before anything read it, as
+/// `import os` after `import os` does. Whether it is unused depends on whether a read reaches it
+/// anyway, which the module's use-def walk decides (see `Bindings::unused_shadowed_imports`).
+#[derive(Clone, Debug)]
+pub(crate) struct ShadowedImport {
+    pub(crate) name: Name,
+    pub(crate) range: TextRange,
+    /// The import's binding.
+    pub(crate) key: Idx<Key>,
 }
 
 #[derive(Clone, Debug)]
@@ -2482,11 +2465,9 @@ struct FinallyExits {
 }
 
 /// Forget the facts of a path that depend on `name`, which the path deletes.
-fn forget_facts_about_deleted(facts: &mut PathFacts, name: &Name) {
+fn forget_facts_about_deleted(facts: &mut PathFacts, name: &Name, id: NameId) {
     facts.excluded_none_pairs.invalidate(name);
-    facts
-        .guarded_initializations
-        .retain(|fact| fact.name != *name && (fact.active || fact.guard != *name));
+    facts.guarded_initializations.delete(id);
 }
 
 /// How many flows had left the innermost loop and the innermost `try` statement with a `finally`
@@ -2894,6 +2875,26 @@ impl Scope {
         Self::new(range, FlowBarrier::AllowFlowChecked, ScopeKind::Module)
     }
 
+    /// The kind of this scope's row in the scope table.
+    fn table_kind(&self) -> ScopeTableKind {
+        match &self.kind {
+            ScopeKind::Annotation => ScopeTableKind::Annotation,
+            ScopeKind::Class(_) => ScopeTableKind::Class,
+            ScopeKind::Comprehension => ScopeTableKind::Comprehension,
+            // A lambda is the only function scope that lets flow information in (see
+            // `Scope::lambda`).
+            ScopeKind::Function(_)
+                if matches!(self.flow_barrier, FlowBarrier::AllowFlowUnchecked) =>
+            {
+                ScopeTableKind::Lambda
+            }
+            ScopeKind::Function(_) => ScopeTableKind::Function,
+            ScopeKind::Method(_) => ScopeTableKind::Method,
+            ScopeKind::Module => ScopeTableKind::Module,
+            ScopeKind::TypeAlias => ScopeTableKind::TypeAlias,
+        }
+    }
+
     /// The flow keys of this function's parameters that are currently narrowed.
     fn narrowed_parameters(&self) -> Box<[Idx<Key>]> {
         let parameters = match &self.kind {
@@ -3033,12 +3034,9 @@ impl Scope {
         self.flow.facts.excluded_none_pairs.invalidate(name.key());
         // Reassigning a guarded name keeps it initialized, so only a guard write invalidates.
         // An active fact stays true because its name is initialized on this path.
-        self.flow
-            .facts
-            .guarded_initializations
-            .retain(|fact| fact.active || fact.guard != **name.key());
-        // An assignment replaces the entire entry except for the loop prior.
         let id = self.flow.intern(name);
+        self.flow.facts.guarded_initializations.write_guard(id);
+        // An assignment replaces the entire entry except for the loop prior.
         let mut value = FlowInfo::new_value(idx, style);
         let previous = self.flow_info_of(id).and_then(|prior| {
             if !self.loops.is_empty() {
@@ -3092,10 +3090,7 @@ impl Scope {
         };
         let name = self.flow.name(id).clone();
         self.flow.facts.excluded_none_pairs.invalidate(&name);
-        self.flow
-            .facts
-            .guarded_initializations
-            .retain(|fact| fact.active || fact.guard != name);
+        self.flow.facts.guarded_initializations.write_guard(id);
         self.flow.write(id, Some(info));
     }
 }
@@ -3103,100 +3098,29 @@ impl Scope {
 #[derive(Clone, Debug)]
 struct ScopeTreeNode {
     scope: Scope,
-    /// The children of this scope are the suffix of `Scopes::pending` starting here.
-    first_child: usize,
+    /// The scope's row in the scope table, or `None` for a scope the table leaves out (see
+    /// `Scopes::push_annotation`).
+    row: Option<ScopeId>,
 }
 
-/// The part of a finished scope that completion and definition queries read.
-/// Keep the static definitions, but only the final value indices from flow.
-#[derive(Clone, Debug)]
-pub(crate) struct ScopeTrace {
-    range: TextRange,
+/// Record what a scope at `row` binds, now that it has ended (see `ScopeNamesBuilder`): its static
+/// names, the bindings its names have at its end, and its flow barrier.
+fn record_names(
+    names: &mut ScopeNamesBuilder,
+    row: ScopeId,
+    stat: &Static,
+    flow: &ScopeFlow,
     flow_barrier: FlowBarrier,
-    stat: Static,
-    values: Box<[Idx<Key>]>,
-    children: Box<[ScopeTrace]>,
-}
-
-/// Determines if a range contains a position, inclusive on both ends.
-fn contains_inclusive(range: TextRange, position: TextSize) -> bool {
-    range.start() <= position && position <= range.end()
-}
-
-impl ScopeTrace {
-    fn new(
-        range: TextRange,
-        flow_barrier: FlowBarrier,
-        stat: Static,
-        flow: &ScopeFlow,
-        children: Vec<Self>,
-    ) -> Self {
-        let entries = flow.final_entries();
-        let mut values = Vec::with_capacity(entries.size_hint().1.unwrap_or(0));
-        values.extend(entries.filter_map(|(_, info)| Some(info.value()?.idx.after_loops())));
-        Self {
-            range,
-            flow_barrier,
-            stat,
-            values: values.into_boxed_slice(),
-            children: children.into_boxed_slice(),
-        }
-    }
-
-    /// Return any flow barrier we hit in a child scope
-    fn visit_available_definitions(
-        &self,
-        table: &BindingTable,
-        position: TextSize,
-        visitor: &mut impl FnMut(Idx<Key>),
-    ) -> FlowBarrier {
-        if !contains_inclusive(self.range, position) {
-            return FlowBarrier::AllowFlowChecked;
-        }
-        let mut flow_barrier = FlowBarrier::AllowFlowChecked;
-        for node in &self.children {
-            let hit_barrier = node.visit_available_definitions(table, position, visitor);
-            flow_barrier = max(flow_barrier, hit_barrier);
-        }
-        if flow_barrier < FlowBarrier::BlockFlow {
-            for &value in &self.values {
-                visitor(value);
-            }
-        }
-        for (name, info) in &self.stat.0 {
-            if let Some(key) = table.types.0.key_to_idx(&info.as_key(name)) {
-                visitor(key);
-            }
-        }
-        max(flow_barrier, self.flow_barrier)
-    }
-
-    fn collect_available_definitions(
-        &self,
-        table: &BindingTable,
-        position: TextSize,
-        collector: &mut SmallSet<Idx<Key>>,
-    ) {
-        self.visit_available_definitions(table, position, &mut |key| {
-            collector.insert(key);
-        });
-    }
-
-    /// The first definition range of `name` in the innermost scope that contains `position` and
-    /// binds `name`. A scope's static table records the first definition of each name it binds.
-    pub(crate) fn first_definition_range(
-        &self,
-        name: &Name,
-        position: TextSize,
-    ) -> Option<TextRange> {
-        if !contains_inclusive(self.range, position) {
-            return None;
-        }
-        self.children
+) {
+    names.record(
+        row,
+        stat.0
             .iter()
-            .find_map(|node| node.first_definition_range(name, position))
-            .or_else(|| self.stat.0.get(name).map(|info| info.first_range))
-    }
+            .map(|(name, info)| (name.clone(), info.as_key(name), info.first_range)),
+        flow.final_entries()
+            .filter_map(|(_, info)| Some(info.value()?.idx.after_loops())),
+        flow_barrier == FlowBarrier::BlockFlow,
+    );
 }
 
 /// The receiver, source identifier and receiver policy of a method attribute assignment.
@@ -3210,9 +3134,9 @@ pub(crate) struct SelfAttrAssignTarget<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct Scopes {
     scopes: Vec1<ScopeTreeNode>,
-    /// Finished traces waiting for their parent, in the order the scopes were visited.
-    pending: Vec<ScopeTrace>,
-    keep_scope_tree: bool,
+    /// What each scope binds, recorded as the scopes end when the module keeps traces, for the
+    /// IDE.
+    names: Option<ScopeNamesBuilder>,
     /// True when the module is a stub (`.pyi`).
     is_interface: bool,
     unset_nodes: UnsetNodes,
@@ -3235,21 +3159,27 @@ pub(crate) struct Scopes {
     overlay_imports: SmallMap<Name, Idx<Key>>,
     /// Only module-level imports are checked for unused imports.
     imports: SmallMap<Name, ImportUsage>,
+    /// The module-level imports that the same import replaced in `imports` before anything read
+    /// them.
+    shadowed_imports: Vec<ShadowedImport>,
     /// The number of `try` statements with raise points open in any scope, so that code outside
     /// them skips looking for one.
     open_raise_regions: usize,
+    /// A row for every scope pushed so far; they move to the bindings when binding ends.
+    scope_rows: ScopeRows,
 }
 
 impl Scopes {
-    pub(crate) fn module(range: TextRange, keep_scope_tree: bool, is_interface: bool) -> Self {
+    pub(crate) fn module(range: TextRange, record_names: bool, is_interface: bool) -> Self {
         let module_scope = Scope::module(range);
+        let mut scope_rows = ScopeRows::default();
+        let row = scope_rows.push(range, ScopeTableKind::Module, None);
         Self {
             scopes: Vec1::new(ScopeTreeNode {
                 scope: module_scope,
-                first_child: 0,
+                row: Some(row),
             }),
-            pending: Vec::new(),
-            keep_scope_tree,
+            names: record_names.then(ScopeNamesBuilder::default),
             is_interface,
             unset_nodes: UnsetNodes::default(),
             loop_heads: Vec::new(),
@@ -3260,7 +3190,9 @@ impl Scopes {
             written_facets: Vec::new(),
             overlay_imports: SmallMap::new(),
             imports: SmallMap::new(),
+            shadowed_imports: Vec::new(),
             open_raise_regions: 0,
+            scope_rows,
         }
     }
 
@@ -3377,10 +3309,9 @@ impl Scopes {
                     delta.entries.retain(|(id, _)| !ids.contains(id));
                     for name in assigned {
                         delta.facts.excluded_none_pairs.invalidate(name);
-                        delta
-                            .facts
-                            .guarded_initializations
-                            .retain(|fact| fact.active || fact.guard != *name);
+                    }
+                    for id in &ids {
+                        delta.facts.guarded_initializations.write_guard(*id);
                     }
                     PathChange::Delta(delta)
                 }
@@ -4281,11 +4212,23 @@ impl Scopes {
         &mut self.scopes.last_mut().scope
     }
 
-    /// Only the module scope remains. Its children are all the pending traces.
-    pub(crate) fn finish(self) -> (Scope, Vec<ScopeTrace>, UnsetNodes) {
+    /// Only the module scope remains: return it, with what every scope binds if it was recorded.
+    pub(crate) fn finish(self) -> (Scope, UnsetNodes, Option<ScopeNamesBuilder>) {
         let (a, b) = self.scopes.split_off_last();
         assert_eq!(a.len(), 0);
-        (b.scope, self.pending, self.unset_nodes)
+        let mut names = self.names;
+        if let Some(names) = &mut names
+            && let Some(row) = b.row
+        {
+            record_names(
+                names,
+                row,
+                &b.scope.stat,
+                &b.scope.flow,
+                b.scope.flow_barrier,
+            );
+        }
+        (b.scope, self.unset_nodes, names)
     }
 
     pub(crate) fn has_import_name(&self, name: &Name) -> bool {
@@ -4403,10 +4346,41 @@ impl Scopes {
     }
 
     pub(crate) fn push(&mut self, scope: Scope) {
-        self.scopes.push(ScopeTreeNode {
-            scope,
-            first_child: self.pending.len(),
+        let kind = scope.table_kind();
+        self.push_with_row(scope, Some(kind));
+    }
+
+    /// Push the annotation scope of the class or function statement at `range`. Only a scope
+    /// with type parameters gets a row in the scope table, since no other name is bound in it.
+    pub(crate) fn push_annotation(&mut self, range: TextRange, has_type_params: bool) {
+        self.push_with_row(
+            Scope::annotation(range),
+            has_type_params.then_some(ScopeTableKind::Annotation),
+        );
+    }
+
+    fn push_with_row(&mut self, scope: Scope, kind: Option<ScopeTableKind>) {
+        let row = kind.map(|kind| {
+            let parent = self.scopes.iter().rev().find_map(|node| node.row);
+            self.scope_rows.push(scope.range, kind, parent)
         });
+        self.scopes.push(ScopeTreeNode { scope, row });
+    }
+
+    /// Record the class whose statement at `range` starts here (see `ScopeRows::reserve_class`).
+    pub(crate) fn reserve_class_row(&mut self, range: TextRange, class: Idx<KeyClass>) {
+        self.scope_rows.reserve_class(range, class);
+    }
+
+    /// The innermost class whose statement contains `range`, among the classes whose statements
+    /// have started.
+    pub(crate) fn enclosing_class_statement(&self, range: TextRange) -> Option<Idx<KeyClass>> {
+        self.scope_rows.enclosing_class_statement(range)
+    }
+
+    /// The rows of every scope pushed so far, which belong to the bindings when binding ends.
+    pub(crate) fn take_scope_rows(&mut self) -> ScopeRows {
+        mem::take(&mut self.scope_rows)
     }
 
     fn pop_node(&mut self) -> ScopeTreeNode {
@@ -4419,21 +4393,21 @@ impl Scopes {
     }
 
     pub(crate) fn pop(&mut self) {
-        let ScopeTreeNode { scope, first_child } = self.pop_node();
-        if self.keep_scope_tree {
-            // An annotation scope often just wraps a function or class. Leave its
-            // children in place when removing the wrapper cannot change visibility.
-            if scope.flow_barrier == FlowBarrier::AllowFlowChecked
-                && scope.stat.0.is_empty()
-                && scope.flow.final_entries().next().is_none()
-                && self.pending[first_child..]
-                    .iter()
-                    .all(|node| scope.range.contains_range(node.range))
-            {
-                return;
-            }
-            let children = self.pending.split_off(first_child);
-            self.pending.push(scope.into_trace(children));
+        let ScopeTreeNode { scope, row } = self.pop_node();
+        self.record_names(row, &scope.stat, &scope.flow, scope.flow_barrier);
+    }
+
+    fn record_names(
+        &mut self,
+        row: Option<ScopeId>,
+        stat: &Static,
+        flow: &ScopeFlow,
+        flow_barrier: FlowBarrier,
+    ) {
+        if let Some(names) = &mut self.names
+            && let Some(row) = row
+        {
+            record_names(names, row, stat, flow, flow_barrier);
         }
     }
 
@@ -4508,17 +4482,8 @@ impl Scopes {
         Vec<UnusedParameter>,
         Vec<UnusedVariable>,
     ) {
-        let ScopeTreeNode { scope, first_child } = self.pop_node();
-        if self.keep_scope_tree {
-            let children = self.pending.split_off(first_child);
-            self.pending.push(ScopeTrace::new(
-                scope.range,
-                scope.flow_barrier,
-                scope.stat,
-                &scope.flow,
-                children,
-            ));
-        }
+        let ScopeTreeNode { scope, row } = self.pop_node();
+        self.record_names(row, &scope.stat, &scope.flow, scope.flow_barrier);
         let unused_variables = Self::collect_unused_variables(scope.variables);
         match scope.kind {
             ScopeKind::Method(method_scope) => {
@@ -4942,7 +4907,7 @@ impl Scopes {
     pub(crate) fn clear_relational_facts(&mut self) {
         let flow = &mut self.current_mut().flow;
         flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
-        flow.facts.guarded_initializations.clear();
+        flow.facts.guarded_initializations = GuardedFacts::default();
     }
 
     /// Track the binding from assigning a name in the current flow. Here "define" means:
@@ -5148,7 +5113,8 @@ impl Scopes {
     pub(crate) fn mark_as_deleted(&mut self, name: &Name) {
         let scope = self.current_mut();
         let is_class = matches!(scope.kind, ScopeKind::Class(_));
-        forget_facts_about_deleted(&mut scope.flow.facts, name);
+        let id = scope.flow.intern(Hashed::new(name));
+        forget_facts_about_deleted(&mut scope.flow.facts, name, id);
         scope.update_flow(Hashed::new(name), |info| {
             let mut info = info?.into_owned();
             info.value.as_mut()?.style = FlowStyle::Uninitialized;
@@ -5218,7 +5184,7 @@ impl Scopes {
             }
         };
         for delta in loop_exits.chain(finally_exits) {
-            forget_facts_about_deleted(&mut delta.facts, name);
+            forget_facts_about_deleted(&mut delta.facts, name, id);
             delete_in(&mut delta.entries);
         }
         for point in scope.flow.raise_points_from_mut(start.raise_points) {
@@ -5364,70 +5330,16 @@ impl Scopes {
         let Some(guard_value) = scope.flow_value(Hashed::new(guard)).map(|value| value.idx) else {
             return;
         };
-        for name in names {
-            let fact = GuardedInitialization {
-                guard: guard.clone(),
-                test: test.clone(),
-                guard_value,
-                name,
-                value: None,
-                active: false,
-            };
-            if fact.name != *guard && !scope.flow.facts.guarded_initializations.contains(&fact) {
-                scope.flow.facts.guarded_initializations.push(fact);
-            }
-        }
+        let names = names
+            .into_iter()
+            .filter(|name| name != guard)
+            .map(|name| (name, None));
+        scope.add_guarded_initializations(guard, test, guard_value, names);
     }
 
     /// Activate initialization facts and narrow unchanged assignments to their branch values.
     pub(crate) fn apply_guarded_initializations(&mut self, narrow_ops: &NarrowOps) -> NarrowOps {
-        let scope = self.current_mut();
-        let mut facts = mem::take(&mut scope.flow.facts.guarded_initializations);
-        let mut implied = NarrowOps::new();
-        for fact in &mut facts {
-            if let Some((op, range)) = narrow_ops.0.get(&fact.guard)
-                && op.implies(&fact.test)
-            {
-                // Calls can replace captured names without changing their flow bindings.
-                if [&fact.guard, &fact.name]
-                    .into_iter()
-                    .any(|name| scope.captured_writes.contains(name))
-                {
-                    continue;
-                }
-                fact.active = true;
-                // Read-only captures can establish initialization.
-                // Type narrows require local values.
-                if [&fact.guard, &fact.name].into_iter().any(|name| {
-                    scope
-                        .stat
-                        .0
-                        .get(name)
-                        .is_none_or(|info| matches!(info.style, StaticStyle::MutableCapture(_)))
-                }) {
-                    continue;
-                }
-                if let Some(value) = &fact.value
-                    && scope
-                        .flow_value(Hashed::new(&fact.name))
-                        .is_some_and(|current| current.idx == value.merged_value)
-                {
-                    implied.and(
-                        fact.name.clone(),
-                        NarrowOp::Atomic(
-                            None,
-                            AtomicNarrowOp::GuardedValue {
-                                guard: value.guard,
-                                value: value.value,
-                            },
-                        ),
-                        *range,
-                    );
-                }
-            }
-        }
-        scope.flow.facts.guarded_initializations = facts;
-        implied
+        self.current_mut().apply_guarded_initializations(narrow_ops)
     }
 
     /// Return the current binding index and flow style for `name`, if it exists
@@ -5767,15 +5679,27 @@ impl Scopes {
     }
 
     pub(crate) fn register_import(&mut self, name: &Identifier) {
-        self.register_import_internal(name, false);
+        self.register_import_internal(name, false, None);
+    }
+
+    /// Registers an `import` statement's binding `key` of `name` to a module, before the binding
+    /// changes the name's value; `reexport` exempts it from the unused check.
+    pub(crate) fn register_module_import(
+        &mut self,
+        name: &Identifier,
+        module: ModuleImport,
+        key: Idx<Key>,
+        reexport: bool,
+    ) {
+        self.register_import_internal(name, reexport, Some((module, key)));
     }
 
     pub(crate) fn register_import_with_star(&mut self, name: &Identifier) {
-        self.register_import_internal(name, true);
+        self.register_import_internal(name, true, None);
     }
 
     pub(crate) fn register_future_import(&mut self, name: &Identifier) {
-        self.register_import_internal(name, true);
+        self.register_import_internal(name, true, None);
     }
 
     pub(crate) fn set_has_future_annotations(&mut self) {
@@ -5802,19 +5726,66 @@ impl Scopes {
     /// explicit re-export and should not be flagged as unused.
     /// See: https://typing.python.org/en/latest/spec/distributing.html#import-conventions
     pub(crate) fn register_reexport_import(&mut self, name: &Identifier) {
-        self.register_import_internal(name, true);
+        self.register_import_internal(name, true, None);
     }
 
-    fn register_import_internal(&mut self, name: &Identifier, skip_unused_check: bool) {
+    fn register_import_internal(
+        &mut self,
+        name: &Identifier,
+        skip_unused_check: bool,
+        module: Option<(ModuleImport, Idx<Key>)>,
+    ) {
         if matches!(self.current().kind, ScopeKind::Module) {
-            self.imports.insert(
+            let replaced = self.imports.insert(
                 name.id.clone(),
                 ImportUsage {
                     range: name.range,
                     used: false,
                     skip_unused_check,
+                    module,
                 },
             );
+            // The caller registers an import before it binds the name, so the name's value here is
+            // the one the import replaces. The same import replaces an earlier one only when that
+            // is the value, as after `import os` and `import os`, and not on a path that skips it,
+            // as on the other branch of an `if`.
+            if let Some(replaced) = replaced
+                && let Some((import, _)) = module
+                && let Some((replaced_import, replaced_key)) = replaced.module
+                && replaced_import == import
+                && !replaced.used
+                && !replaced.skip_unused_check
+                && self.current_flow_idx(&name.id) == Some(FlowIdx::Key(replaced_key))
+            {
+                self.shadowed_imports.push(ShadowedImport {
+                    name: name.id.clone(),
+                    range: replaced.range,
+                    key: replaced_key,
+                });
+            }
+        }
+    }
+
+    /// The module's imports that the same import replaced before anything read them.
+    pub(crate) fn take_shadowed_imports(&mut self) -> Vec<ShadowedImport> {
+        mem::take(&mut self.shadowed_imports)
+    }
+
+    /// The ranges of the names that the module's used imports bind.
+    pub(crate) fn used_module_imports(&self) -> impl Iterator<Item = TextRange> + '_ {
+        self.imports
+            .values()
+            .filter(|usage| usage.used)
+            .map(|usage| usage.range)
+    }
+
+    /// Marks the module's import of `name` at `range` as used, if it is the import of `name` that
+    /// the module tracks.
+    pub(crate) fn mark_module_import_used_at(&mut self, name: &Name, range: TextRange) {
+        if let Some(usage) = self.imports.get_mut(name)
+            && usage.range == range
+        {
+            usage.used = true;
         }
     }
 
@@ -6352,7 +6323,7 @@ impl Scopes {
         let mut field_definitions = SmallMap::new();
         let ScopeTreeNode {
             scope: mut class_body,
-            first_child,
+            row,
         } = self.pop_node();
         let mut class_scope = {
             if let ScopeKind::Class(class_scope) = class_body.kind {
@@ -6608,16 +6579,12 @@ impl Scopes {
                 }
             },
         );
-        if self.keep_scope_tree {
-            let children = self.pending.split_off(first_child);
-            self.pending.push(ScopeTrace::new(
-                class_body.range,
-                class_body.flow_barrier,
-                class_body.stat,
-                &class_body.flow,
-                children,
-            ));
-        }
+        self.record_names(
+            row,
+            &class_body.stat,
+            &class_body.flow,
+            class_body.flow_barrier,
+        );
         self.pop(); // Also pop the annotation scope that wrapped the class body.
         (field_definitions, nn_module_registrations, redefinitions)
     }
@@ -6870,13 +6837,10 @@ impl Scopes {
                 if flow_barrier < FlowBarrier::BlockFlow
                     && let Some(flow_info) = scope.flow_info(name)
                 {
+                    let guarded = &scope.flow.facts.guarded_initializations;
                     let initialized = if flow_barrier == FlowBarrier::AllowFlowUnchecked
-                        || scope
-                            .flow
-                            .facts
-                            .guarded_initializations
-                            .iter()
-                            .any(|fact| fact.active && fact.name == **name.key())
+                        || (guarded.has_active()
+                            && scope.flow.id(name).is_some_and(|id| guarded.is_active(id)))
                     {
                         // Just assume the name is initialized without checking.
                         InitializationStatus::Initialized
@@ -7101,16 +7065,6 @@ impl Scopes {
 }
 
 impl Scope {
-    pub(crate) fn into_trace(self, children: Vec<ScopeTrace>) -> ScopeTrace {
-        ScopeTrace::new(
-            self.range,
-            self.flow_barrier,
-            self.stat,
-            &self.flow,
-            children,
-        )
-    }
-
     /// Names `del`eted at module scope.
     pub(crate) fn module_deletes(&self) -> &SmallSet<Name> {
         &self.deleted_names
@@ -7141,18 +7095,6 @@ impl Scope {
             exportables.insert_hashed(name.owned(), exportable);
         }
         exportables
-    }
-}
-
-impl ScopeTrace {
-    pub(crate) fn available_definitions(
-        &self,
-        table: &BindingTable,
-        position: TextSize,
-    ) -> SmallSet<Idx<Key>> {
-        let mut collector = SmallSet::new();
-        self.collect_available_definitions(table, position, &mut collector);
-        collector
     }
 }
 
@@ -7450,38 +7392,27 @@ impl<'a> BindingsBuilder<'a> {
             }
             let guard_key = self.flow_idx_key(&branch.guard, branch.guard_value);
             let scope = self.scopes.current_mut();
-            for (name, value) in branch.values {
-                let value = value.map(|value| GuardedValue {
-                    guard: guard_key,
-                    value,
-                    merged_value: scope
-                        .flow_value(Hashed::new(&name))
-                        .expect("a merged branch assignment has a value")
-                        .idx,
-                });
-                let fact = GuardedInitialization {
-                    guard: branch.guard.clone(),
-                    test: branch.test.clone(),
-                    guard_value: branch.guard_value,
-                    name,
-                    value,
-                    active: false,
-                };
-                if let Some(existing) = scope
-                    .flow
-                    .facts
-                    .guarded_initializations
-                    .iter_mut()
-                    .find(|existing| **existing == fact)
-                {
-                    // A branch that only reads the name keeps the value an earlier one assigned.
-                    if fact.value.is_some() {
-                        existing.value = fact.value;
-                    }
-                } else {
-                    scope.flow.facts.guarded_initializations.push(fact);
-                }
-            }
+            let values: Vec<_> = branch
+                .values
+                .into_iter()
+                .map(|(name, value)| {
+                    let value = value.map(|value| GuardedValue {
+                        guard: guard_key,
+                        value,
+                        merged_value: scope
+                            .flow_value(Hashed::new(&name))
+                            .expect("a merged branch assignment has a value")
+                            .idx,
+                    });
+                    (name, value)
+                })
+                .collect();
+            scope.add_guarded_initializations(
+                &branch.guard,
+                branch.test,
+                branch.guard_value,
+                values,
+            );
         }
     }
 
@@ -9036,36 +8967,13 @@ impl<'a> BindingsBuilder<'a> {
             // Only the path entering the loop is live.
             flows.clear();
         }
-        let mut guarded_initializations = Vec::new();
+        let mut guarded_initializations = GuardedFacts::default();
         if !merge_style.is_loop()
             && let Some((first, rest)) = flows.split_first_mut()
         {
             guarded_initializations = mem::take(&mut first.delta.facts.guarded_initializations);
-            for flow in rest.iter().map(|path| &path.delta) {
-                // A fact is kept only if every path has it, so a path without facts leaves none.
-                if flow.facts.guarded_initializations.is_empty() {
-                    guarded_initializations.clear();
-                }
-                if guarded_initializations.is_empty() {
-                    break;
-                }
-                // Keep facts on every path, active only if they are active on every path.
-                let facts_by_key: SmallMap<_, &GuardedInitialization> = flow
-                    .facts
-                    .guarded_initializations
-                    .iter()
-                    .map(|other| (other.key(), other))
-                    .collect();
-                guarded_initializations.retain_mut(|fact| {
-                    let Some(&other) = facts_by_key.get(&fact.key()) else {
-                        return false;
-                    };
-                    fact.active &= other.active;
-                    if fact.value != other.value {
-                        fact.value = None;
-                    }
-                    true
-                });
+            for path in rest {
+                guarded_initializations.intersect(&path.delta.facts.guarded_initializations);
             }
         }
         // For a regular loop, we merge the base so there's one extra branch being merged.
@@ -9667,7 +9575,7 @@ impl<'a> BindingsBuilder<'a> {
         let head = self.scopes.new_loop_head(range);
         let scope = self.scopes.current_mut();
         let finally_exits_depth = scope.finally_exits.len();
-        scope.flow.facts.guarded_initializations.clear();
+        scope.flow.facts.guarded_initializations = GuardedFacts::default();
         let base = scope.flow.facts.clone();
         // Sequential facts do not establish invariants across loop backedges.
         scope.flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
@@ -11277,9 +11185,11 @@ mod tests {
     use ruff_python_ast::PySourceType;
 
     use super::*;
+    use crate::binding::scope_table::BodyScopes;
+    use crate::binding::scope_table::ScopeTable;
 
     #[test]
-    fn trace_skips_empty_wrappers_but_keeps_barriers_and_siblings() {
+    fn scope_names_keep_barriers_and_siblings() {
         let range = TextRange::new(0.into(), 30.into());
         let mut scopes = Scopes::module(range, true, false);
         let name = Name::new_static("x");
@@ -11293,18 +11203,16 @@ mod tests {
             scopes.pop_function_scope();
             scopes.pop();
         }
-        let (module, children, _) = scopes.finish();
-        let trace = module.into_trace(children);
-        assert_eq!(trace.children.len(), 2);
-        assert!(trace.children.iter().all(|child| child.children.is_empty()));
-        let table = BindingTable::default();
+        let rows = scopes.take_scope_rows();
+        let (_, _, names) = scopes.finish();
+        let table = ScopeTable::new(rows, BodyScopes::default(), names, |_| None);
         for (pos, expected) in [
             (0, outer),
             (10, Idx::new(1)),
             (11, outer),
             (15, Idx::new(2)),
         ] {
-            let keys = trace.available_definitions(&table, pos.into());
+            let keys = table.available_definitions(pos.into());
             assert_eq!(keys.iter().copied().collect::<Vec<_>>(), [expected]);
         }
     }

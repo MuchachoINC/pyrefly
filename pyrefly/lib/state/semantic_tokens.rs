@@ -163,7 +163,7 @@ fn maybe_add_magic_function_modifier(
     }
 }
 
-pub(crate) struct SemanticTokensLegends {
+pub struct SemanticTokensLegends {
     token_types_index: HashMap<SemanticTokenTypes, u32>,
     token_modifiers_index: HashMap<SemanticTokenModifiers, u32>,
 }
@@ -230,7 +230,7 @@ impl SemanticTokensLegends {
         ]
     }
 
-    pub(crate) fn lsp_semantic_token_legends() -> SemanticTokensLegend {
+    pub fn lsp_semantic_token_legends() -> SemanticTokensLegend {
         SemanticTokensLegend {
             token_types: Self::token_type_order()
                 .into_iter()

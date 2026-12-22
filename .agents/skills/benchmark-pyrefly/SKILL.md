@@ -26,7 +26,7 @@ to run, good for a quick signal.
 - Buck: `buck2 run @fbcode//mode/opt fbcode//pyrefly/pyrefly:micro_bench -- --bench`
 - Cargo: `cargo bench --bench micro`
 
-Source: `pyrefly/pyrefly/benches/micro.rs`.
+Source: `pyrefly/pyrefly/benches/micro/`, one module for each part of the checker.
 
 ## PyTorch benchmarks (heavy, walltime)
 

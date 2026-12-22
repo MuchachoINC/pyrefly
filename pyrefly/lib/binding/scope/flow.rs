@@ -27,8 +27,9 @@ use starlark_map::small_set::SmallSet;
 use crate::binding::binding::Key;
 use crate::binding::bindings::InitializationStatus;
 use crate::binding::narrow::ExcludedNonePairs;
+use crate::binding::scope::FactTable;
 use crate::binding::scope::FlowInfo;
-use crate::binding::scope::GuardedInitialization;
+use crate::binding::scope::GuardedFacts;
 use crate::binding::scope::MergePath;
 
 /// A name's index in its scope's flow state, assigned when the scope first writes the name.
@@ -42,7 +43,7 @@ impl Mark {
 }
 
 impl NameId {
-    fn index(self) -> usize {
+    pub(super) fn index(self) -> usize {
         self.0 as usize
     }
 }
@@ -164,7 +165,7 @@ pub(super) struct PathFacts {
     /// An absent entry means the attribute is not initialized on this path.
     pub(super) instance_attribute_initialization: SmallMap<Name, InitializationStatus>,
     /// Initialization and value facts guarded by a test of another name.
-    pub(super) guarded_initializations: Vec<GuardedInitialization>,
+    pub(super) guarded_initializations: GuardedFacts,
     /// Whether control flow has terminated on this path.
     ///
     /// We continue to analyze the rest of the code after a path terminates, but we don't include
@@ -218,6 +219,8 @@ pub(super) struct ScopeFlow {
     raise_points: Vec<RaisePoint>,
     /// The latest raise point on the current path.
     last_raise: Option<u32>,
+    /// The guarded facts that the paths through the scope refer to by id.
+    pub(super) fact_table: FactTable,
     pub(super) facts: PathFacts,
 }
 

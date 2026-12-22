@@ -610,3 +610,37 @@ class A:
     let report = get_batched_lsp_operations_report(&[("main", code)], get_callers_report);
     assert!(report.contains("Caller: main.A.caller"), "{report}");
 }
+
+// A call in a lambda default is a call of the enclosing function.
+#[test]
+fn call_in_lambda_default_test() {
+    let callers = r#"
+def foo() -> int:
+#   ^
+    return 1
+
+def h():
+    g = lambda p=foo(): p
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", callers)], get_callers_report);
+    assert!(report.contains("Caller: main.h"), "{report}");
+    let callees = r#"
+def foo() -> int:
+    return 1
+
+def h():
+#   ^
+    g = lambda p=foo(): p
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", callees)], get_callees_report);
+    assert!(report.contains("Callee: main.foo"), "{report}");
+}
+
+// A call that either of two functions may serve, after an `if` that defines one of them and an
+// `else` that defines the other, is an incoming call of both.
+#[test]
+fn find_callers_of_a_function_that_another_branch_defines_too() {
+    let code = "if bool():\n    def foo(a: int) -> None: ...\nelse:\n    def foo(b: int) -> None: ...\n#       ^\ndef caller() -> None:\n    foo(1)\n";
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_callers_report);
+    assert!(report.contains("Caller: main.caller"), "{report}");
+}

@@ -936,9 +936,9 @@ dependencies = [
 
 [[package]]
 name = "faster-hex"
-version = "2.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4ede54fe330383a5de28c0a1f06668ff9dbf06c8094e1c5150c39488a5e911d"
+checksum = "52094542d09210d54b87d1a7a13996182c8170cd84e7baa56b332b7ca0d7a7de"
 dependencies = [
  "defmt 0.3.101",
  "serde",
@@ -1543,12 +1543,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
- "jiff-core 1.1.0",
- "jiff-static 1.1.0",
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
@@ -1565,9 +1565,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
@@ -1586,11 +1586,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
- "jiff-core 1.1.0",
+ "jiff-core 1.1.1",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -1645,9 +1645,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libmimalloc-sys"
@@ -2312,14 +2312,12 @@ dependencies = [
  "percent-encoding",
  "pretty_assertions",
  "protobuf",
- "pyrefly_bench_harness",
  "pyrefly_build",
  "pyrefly_bundled",
  "pyrefly_config",
  "pyrefly_derive",
  "pyrefly_glean_schema",
  "pyrefly_graph",
- "pyrefly_lsp_test",
  "pyrefly_python",
  "pyrefly_step_slot",
  "pyrefly_tsp_types",
@@ -2357,9 +2355,18 @@ dependencies = [
 name = "pyrefly_bench_harness"
 version = "1.6.0-dev.5"
 dependencies = [
+ "clap",
+ "codspeed-criterion-compat",
+ "crossbeam-channel",
+ "gen-lsp-types",
+ "lsp-server",
  "pyrefly",
  "pyrefly_config",
+ "pyrefly_lsp_test",
  "pyrefly_util",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2466,13 +2473,18 @@ version = "1.6.0-dev.5"
 dependencies = [
  "anstream",
  "anyhow",
+ "clap",
  "crossbeam-channel",
  "gen-lsp-types",
+ "itertools 0.16.0",
  "lsp-server",
  "pretty_assertions",
  "pyrefly",
+ "pyrefly_tsp_types",
  "pyrefly_util",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3071,7 +3083,7 @@ dependencies = [
  "chrono",
  "hex",
  "jiff 0.2.46",
- "jiff 1.1.0",
+ "jiff 1.1.1",
  "serde_core",
  "serde_json",
  "serde_with_macros",
@@ -3477,19 +3489,18 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot 0.12.5",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]

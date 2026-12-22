@@ -22,7 +22,6 @@ use ruff_text_size::TextSize;
 use vec1::Vec1;
 use vec1::vec1;
 
-use crate::alt::answers::Answers;
 use crate::export::exports::Export;
 use crate::state::lsp::DefinitionMetadata;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
@@ -171,7 +170,6 @@ impl Transaction<'_> {
         handle: &Handle,
         name: &str,
         preference: FindPreference,
-        answers: &Answers,
         base_type: Type,
         base_range: TextRange,
     ) -> Option<Vec1<FindDefinitionItemWithDocstring>> {
@@ -206,7 +204,7 @@ impl Transaction<'_> {
                 if let AnyNodeRef::ExprAttribute(attr) = node
                     && attr.range() == base_range
                     && let Some(Type::Module(ref module)) =
-                        answers.get_type_trace(attr.value.range())
+                        self.get_type_trace(handle, attr.value.range())
                 {
                     let module_name = ModuleName::from_parts(module.parts());
                     if let Ok(Some(item)) =

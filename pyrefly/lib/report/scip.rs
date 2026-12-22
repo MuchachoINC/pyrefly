@@ -1351,6 +1351,7 @@ mod tests {
         f_string,
         file_from_module_import,
         graph_1278,
+        lambda_default,
         lambda_walrus,
         nameparts_import,
         nested_items,

@@ -1404,10 +1404,14 @@ impl<'a> BindingsBuilder<'a> {
                         "Raw string literals are not allowed in type expressions".to_owned(),
                     );
                 }
+                let exact = Ast::is_exact_type_literal(expr_literal, self.module_info.contents());
                 match Ast::parse_type_literal(expr_literal, self.module_info.contents()) {
                     Ok(expr) => {
                         self.check_decoded_annotation(&expr);
                         self.forward_ref_ranges.insert(expr_range);
+                        if !exact {
+                            self.inexact_string_ranges.push(expr_range);
+                        }
                         *x = expr;
                         self.ensure_type_impl(
                             x,

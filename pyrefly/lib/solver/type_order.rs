@@ -185,6 +185,10 @@ impl<'solver, Ans: LookupAnswer> TypeOrder<'solver, Ans> {
         self.0.get_expandable_enum_member_count(cls)
     }
 
+    pub(crate) fn has_attr(self, ty: &Type, name: &Name) -> bool {
+        self.0.has_attr(ty, name)
+    }
+
     pub(crate) fn instance_as_dunder_call(self, class_type: &ClassType) -> Option<Type> {
         self.0.instance_as_dunder_call(class_type)
     }

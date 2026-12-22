@@ -18,7 +18,7 @@
 //!
 //! Run with
 //! `buck2 run @fbcode//mode/opt fbcode//pyrefly/pyrefly:pytorch_memory_bench`
-//! or `cargo bench -p pyrefly --bench pytorch_memory`.
+//! or `cargo bench --bench pytorch_memory`.
 
 #[path = "../pytorch/common.rs"]
 #[expect(

@@ -14,6 +14,7 @@ use std::ops::ControlFlow;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use ruff_text_size::Ranged;
 
+use crate::binding::binding::Key;
 use crate::binding::bindings::Bindings;
 use crate::binding::bindings::InitializationStatus;
 use crate::binding::use_def::UseDefWalk;
@@ -70,7 +71,46 @@ fn initialization(code: &str) -> String {
 }
 
 fn assert_use_def(code: &str, expected: &str) {
-    assert_eq!(use_def(code).trim(), expected.trim());
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, false);
+    let handle = handles.get("main").unwrap();
+    let answers = state.transaction().get_answers(handle).unwrap();
+    let bindings = answers.bindings();
+    assert_eq!(bindings.debug_use_def().trim(), expected.trim());
+    assert_index_inverts_the_walk(bindings);
+}
+
+/// Checks that each key of the module lists among its uses (`DefUseIndex::uses`), in source order,
+/// exactly the reads that it reaches (`UseDefWalk::reaching_definitions`).
+fn assert_index_inverts_the_walk(bindings: &Bindings) {
+    let index = bindings.def_use_index();
+    let mut walk = bindings.use_def();
+    let mut reached = Vec::new();
+    for (read, _) in bindings.reads() {
+        let definitions = walk.reaching_definitions(read).unwrap();
+        reached.extend(
+            definitions
+                .iter()
+                .map(|idx| (idx.idx(), read.range().start())),
+        );
+    }
+    let mut indexed = Vec::new();
+    for idx in bindings.keys::<Key>() {
+        let uses = index.uses(idx);
+        assert!(uses.is_sorted_by_key(|read| read.range().start()));
+        indexed.extend(uses.iter().map(|read| (idx.idx(), read.range().start())));
+    }
+    reached.sort();
+    assert_eq!(indexed, reached);
+}
+
+fn assert_def_use_index(code: &str, expected: &str) {
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, false);
+    let handle = handles.get("main").unwrap();
+    let answers = state.transaction().get_answers(handle).unwrap();
+    assert_eq!(
+        answers.bindings().debug_def_use_index().trim(),
+        expected.trim()
+    );
 }
 
 #[test]
@@ -1264,6 +1304,216 @@ print(xs)
         r#"
 3:5 xs: 2:1
 4:7 xs: 2:1
+"#,
+    );
+}
+
+// `import a.b` binds `a` to the module that `import a` bound it to, which also has the submodules
+// that the earlier import gave it, so both imports reach a read of `a` after them, the nearer first.
+#[test]
+fn test_import_of_a_submodule() {
+    assert_use_def(
+        r#"
+import a
+import a.b
+print(a)
+import a.c
+a.c.f()
+"#,
+        r#"
+4:7 a: import 2:8, import 3:8
+6:1 a: import 2:8, import 3:8, import 5:8
+"#,
+    );
+}
+
+// The same through a module alias, and through an `import ... as` after a plain import.
+#[test]
+fn test_import_of_a_submodule_with_an_alias() {
+    assert_use_def(
+        r#"
+import a as b
+import a.c
+print(b)
+import a.d
+import a as e
+print(e)
+"#,
+        r#"
+4:7 b: import 2:13, import 3:8
+7:7 e: import 3:8, import 5:8, import 6:13
+"#,
+    );
+}
+
+// A name that was not an import has no earlier import for `import a.b` to extend.
+#[test]
+fn test_import_of_a_submodule_after_an_assignment() {
+    assert_use_def(
+        r#"
+a = 1
+import a.b
+print(a)
+"#,
+        r#"
+4:7 a: import 3:8
+"#,
+    );
+}
+
+// The earlier import of a module can be a join: of the imports of the same submodule on the
+// branches of an `if`, or of the import entering a loop and the one in the loop. Imports of other
+// submodules on the branches join as no import, which `import p.s` cannot extend.
+#[test]
+fn test_import_of_a_submodule_after_a_join() {
+    assert_use_def(
+        r#"
+if c:
+    import a.b
+else:
+    import a.b
+import a.d
+print(a)
+if c:
+    import p.q
+else:
+    import p.r
+import p.s
+print(p)
+import x.y
+for v in vs:
+    import x.z
+print(x)
+"#,
+        r#"
+2:4 c: no definition
+7:7 a: import 3:12, import 5:12, import 6:8
+8:4 c: no definition
+13:7 p: import 12:8
+15:10 vs: no definition
+17:7 x: import 14:8, import 16:12
+"#,
+    );
+}
+
+// `import a as t` after `import a` binds `t` to the module, which has the submodules that the
+// imports of `a` loaded. A plain `import a` loads none, so only the imports of submodules reach `t`,
+// through a plain import too.
+#[test]
+fn test_import_under_another_name() {
+    assert_use_def(
+        r#"
+import a
+import a as t
+t.f()
+import b.c
+import b as x
+x.c.f()
+import d.e
+import d
+import d as y
+y.e
+"#,
+        r#"
+4:1 t: import 3:13
+7:1 x: import 5:8, import 6:13
+11:1 y: import 8:8, import 10:13
+"#,
+    );
+}
+
+// The index lists, for each definition, every read that it reaches: reads in nested functions,
+// lambdas and comprehensions, which see the definition after their scope is entered, reads in
+// strings that typing parses as annotations, the read of an augmented assignment's target and of a
+// `del` target, and a read of a name found nowhere, for its value computed in place of a definition.
+#[test]
+fn test_index_of_every_kind_of_read() {
+    assert_def_use_index(
+        r#"
+from typing import cast, TypeVar
+def f() -> None:
+    x = 1
+    def g() -> int:
+        return x
+    h = lambda: x
+    ys = [x for _ in range(3)]
+    y: "Foo" = cast("Foo", None)
+    T = TypeVar("T", bound="Foo")
+    z: list["Foo"] = []
+    x += 1
+    del x
+class Foo: ...
+print(bar)
+"#,
+        r#"
+import 2:20 cast: 9:16
+import 2:26 TypeVar: 10:9
+4:5 x: 6:16, 7:17, 8:11, 12:5
+12:5 x: 6:16, 13:9
+14:7 Foo: 9:9, 9:22, 10:29, 11:14
+no definition bar: 15:7
+"#,
+    );
+}
+
+// An import of a module that an earlier import already bound the name to adds nothing, so a read
+// after it reaches it alone, not the earlier import: for `import os`, `import a.b` and `import e as
+// x` twice, and past several of them to an import of another module, whose submodule the read sees.
+// The earlier import still reaches a read on a path that skips the later one, as after an `if`, and
+// a function's read, which sees every definition of the name.
+#[test]
+fn test_import_of_the_same_module_again() {
+    assert_use_def(
+        r#"
+import os
+import os
+os.getcwd()
+import a.b
+import a.b
+a.b
+import c.d
+import c
+import c
+c.d
+import e as x
+import e as x
+x
+import f
+if bool():
+    import f
+f
+import g
+def h():
+    return g
+import g
+"#,
+        r#"
+4:1 os: import 3:8
+7:1 a: import 6:8
+11:1 c: import 8:8, import 10:8
+14:1 x: import 13:13
+18:1 f: import 15:8, import 17:12
+21:12 g: import 19:8, import 22:8
+"#,
+    );
+}
+
+// An import in a `TYPE_CHECKING` suite does not pass by the same import outside it, which is the
+// one in use at runtime, though the binder takes the suite as running: a read after both reaches
+// both.
+#[test]
+fn test_import_of_the_same_module_again_for_type_checking() {
+    assert_use_def(
+        r#"
+from typing import TYPE_CHECKING
+import os
+if TYPE_CHECKING:
+    import os
+os.getcwd()
+"#,
+        r#"
+4:4 TYPE_CHECKING: import 2:20
+6:1 os: import 3:8, import 5:12
 "#,
     );
 }

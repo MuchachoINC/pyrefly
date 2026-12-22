@@ -51,6 +51,8 @@ jobs:
             test/*
             website/docs/*
             pyrefly/lib/test/*
+            pyrefly/tests/*
+            crates/pyrefly_lsp_test/tests/*
             conformance/third_party/*
             *snapshots*/*
             *.lock

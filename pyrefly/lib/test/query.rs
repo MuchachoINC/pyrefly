@@ -1045,3 +1045,40 @@ fn test_is_subtype_answers_are_stable_without_loaded_files() {
         );
     }
 }
+
+// A call in a lambda default is a callee, and the expressions in the default have types.
+#[test]
+fn test_lambda_default_has_callees_and_types() {
+    let tdir = TempDir::new().unwrap();
+    let file_path = tdir.path().join("main.py");
+    let code = "def foo() -> int:\n    return 1\n\ng = lambda p=foo(): p\n";
+    fs_anyhow::write(&file_path, code).unwrap();
+
+    let query = create_query();
+    let module_name = ModuleName::from_str("main");
+    let path = ModulePath::filesystem(file_path);
+    let errors = query.add_files(vec![(module_name, path.clone())]);
+    assert!(errors.is_empty(), "Unexpected errors: {errors:?}");
+
+    let callees = query
+        .get_callees_with_location(module_name, path.clone(), None)
+        .unwrap();
+    assert!(
+        callees.iter().any(|(_, c)| c.target == "main.foo"),
+        "{callees:?}"
+    );
+
+    let types = query
+        .get_type_table_in_file_with_timing(module_name, path)
+        .unwrap()
+        .0
+        .types;
+    // `foo()` is at columns 13 to 18 of line 4.
+    assert!(
+        types.iter().any(|entry| {
+            let range = &entry.location;
+            range.start_line.get() == 4 && range.start_col == 13 && range.end_col == 18
+        }),
+        "{types:?}"
+    );
+}

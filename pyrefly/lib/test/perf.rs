@@ -328,6 +328,29 @@ fn test_deeply_nested_expression_is_rejected() {
     );
 }
 
+// The depth limit also covers the defaults of a lambda, which analysis walks like any other
+// expression, as it does the defaults of a `def`.
+#[test]
+fn test_deeply_nested_lambda_default_is_rejected() {
+    let code = format!(
+        "f = lambda p={}1{}: p\n",
+        "[".repeat(1100),
+        "]".repeat(1100)
+    );
+    let (state, handle) = TestEnv::one("main", &code).to_state();
+    let errors = state
+        .transaction()
+        .get_errors([&handle("main")])
+        .collect_errors()
+        .ordinary;
+    assert_eq!(errors.len(), 1, "got: {errors:#?}");
+    assert!(
+        errors[0].msg().contains("too deeply nested"),
+        "got: {:?}",
+        errors[0].msg()
+    );
+}
+
 // Deferred attribute proofs must remain bounded even when the diagnostic is disabled.
 #[test]
 fn test_attribute_initialization_branch_growth() {

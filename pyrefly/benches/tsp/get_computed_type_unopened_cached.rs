@@ -55,7 +55,7 @@ use tempfile::TempDir;
 
 /// Nesting depth of the constructor chain in [`fixture_source`]. Each layer
 /// pushes `Base[object]` inward through a soft contextual-type mismatch,
-/// which (per the identical fixture in `benches/micro.rs`'s
+/// which (per the identical fixture in `benches/micro/types.rs`'s
 /// `nested_generic_constructor_soft_error`) makes every layer retry, so cost
 /// grows sharply with depth. At this depth the one-time cold solve measures
 /// ~200ms (vs. ~60-90µs for a reused, committed repeat) -- unmistakably
@@ -70,7 +70,7 @@ const QUERY_CHARACTER: u32 = 0;
 
 /// One never-opened, unreferenced module: a `depth`-deep chain of generic
 /// constructors assigned to an annotated name. Identical in shape to
-/// `benches/micro.rs`'s `nested_generic_constructor_soft_error`, which
+/// `benches/micro/types.rs`'s `nested_generic_constructor_soft_error`, which
 /// documents why it is expensive: each layer's contextual type mismatch is
 /// soft, so the solver retries it, and retries compound with depth.
 fn fixture_source(depth: usize) -> String {
@@ -116,9 +116,8 @@ fn write_fixture() -> (TempDir, String) {
 }
 
 /// A minimal, in-process TSP client, trimmed to what this benchmark needs
-/// (the full test-only harness in `lib/test/tsp/tsp_interaction` is private
-/// to the `pyrefly` crate's own test build and unreachable from an external
-/// bench binary). Talks over the plain main connection: the simplest
+/// (the full client is private to the interaction tests). Talks over the
+/// plain main connection: the simplest
 /// portable transport that still exercises the fix's dispatch path (see the
 /// module doc for why the real extra connection adds nothing here).
 struct MainConn {

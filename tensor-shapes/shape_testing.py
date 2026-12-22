@@ -167,7 +167,14 @@ def pyrefly_command(
     if explicit is not None:
         return [str(resolve_executable(explicit))]
     if buck:
-        return ["buck2", "run", "fbcode//pyrefly:pyrefly", "--"]
+        return [
+            "buck2",
+            "--client-metadata",
+            "id=pyrefly_dev",
+            "run",
+            "fbcode//pyrefly:pyrefly",
+            "--",
+        ]
     if "PYREFLY" in os.environ:
         return [str(resolve_executable(Path(os.environ["PYREFLY"])))]
 

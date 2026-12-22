@@ -11,7 +11,7 @@
 //! just aggregates their criterion groups into one binary, so a single
 //! `pytorch_bench` target builds and runs all of them.
 //! Individual benchmarks are still selectable by name at runtime, e.g.
-//! `cargo bench -p pyrefly --bench pytorch -- cold_start`.
+//! `cargo bench --bench pytorch -- cold_start`.
 
 mod cold_start;
 mod common;

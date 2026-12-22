@@ -94,7 +94,6 @@ use crate::binding::scope::FlowStyle;
 use crate::binding::scope::InstanceAttribute;
 use crate::binding::scope::MethodAttribute;
 use crate::binding::scope::NameReadInfo;
-use crate::binding::scope::Scope;
 use crate::binding::scope::UnusedParameter;
 use crate::binding::scope::UnusedVariable;
 use crate::binding::scope::YieldsAndReturns;
@@ -1536,7 +1535,8 @@ impl<'a> BindingsBuilder<'a> {
         let header_in_annotation_scope =
             x.type_params.is_some() || !matches!(evaluation, Evaluation::Eager);
         if header_in_annotation_scope {
-            self.scopes.push(Scope::annotation(x.range));
+            self.scopes
+                .push_annotation(x.range, x.type_params.is_some());
         }
         let (return_ann_with_range, legacy_tparams) = self.function_header(
             &mut x,
@@ -1550,7 +1550,8 @@ impl<'a> BindingsBuilder<'a> {
             decorators.has_no_type_check,
         );
         if !header_in_annotation_scope {
-            self.scopes.push(Scope::annotation(x.range));
+            self.scopes
+                .push_annotation(x.range, x.type_params.is_some());
         }
 
         let docstring_range = Docstring::range_from_stmts(x.body.as_slice());

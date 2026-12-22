@@ -58,6 +58,8 @@ impl BxlArgs {
 
     pub(crate) fn get_repo_root(&self, cwd: &Path) -> anyhow::Result<PathBuf> {
         let mut cmd = Command::new("buck2");
+        cmd.arg("--client-metadata");
+        cmd.arg("id=pyrefly");
         cmd.arg("root");
         cmd.arg("--kind");
         cmd.arg("project");

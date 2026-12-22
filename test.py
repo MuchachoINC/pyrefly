@@ -259,6 +259,8 @@ class BuckExecutor(Executor):
         res = run(
             [
                 "buck2",
+                "--client-metadata",
+                "id=pyrefly_dev",
                 "uquery",
                 "kind('rust_test|rust_library', ...)",
             ],
@@ -268,7 +270,7 @@ class BuckExecutor(Executor):
             "test/...",
         ]
         run(
-            ["buck2", "test"]
+            ["buck2", "--client-metadata", "id=pyrefly_dev", "test"]
             + tests
             + ["--", "--run-disabled", "--return-zero-on-skips"]
         )
@@ -287,6 +289,8 @@ class BuckExecutor(Executor):
         run(
             [
                 "buck2",
+                "--client-metadata",
+                "id=pyrefly_dev",
                 "run",
                 "conformance:conformance_output_script",
                 "--",
@@ -298,6 +302,8 @@ class BuckExecutor(Executor):
         run(
             [
                 "buck2",
+                "--client-metadata",
+                "id=pyrefly_dev",
                 "test",
                 "--reuse-current-config",
                 "schemas:test",

@@ -2021,3 +2021,15 @@ zzz = f()
         .collect();
     assert_eq!(label, ": int");
 }
+
+// A call in a lambda default gets parameter-name hints, as it does elsewhere.
+#[test]
+fn test_parameter_name_hint_in_lambda_default() {
+    let code = r#"
+def foo(a: int) -> int:
+    return a
+
+g = lambda p=foo(1): p
+"#;
+    assert_eq!(parameter_name_hint_labels(code, true), vec!["a= "]);
+}
