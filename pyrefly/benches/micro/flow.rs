@@ -89,21 +89,100 @@ fn attribute_initialization(c: &mut Criterion) {
     group.finish();
 }
 
-/// A function that initializes `count` names, each under its own test of one guard, as in
-/// `if mode == 3: w3 = 3`. Every such test adds a fact that a later merge carries. With
-/// `reads`, each name is then read under the same test, which the facts prove initialized.
-fn guarded_initializations(count: usize, reads: bool) -> String {
-    let writes = joined(count, "\n", |i| {
-        format!("    if mode == {i}:\n        w{i} = {i}")
-    });
-    let reads = if reads {
-        joined(count, "\n", |i| {
-            format!("    if mode == {i}:\n        print(w{i})")
-        })
+/// Unresolved names exercise binding errors. Keep their number fixed: a suggestion search
+/// per branch would itself scan a growing set of names at every step.
+fn guarded_error(i: usize, count: usize, errors: bool) -> &'static str {
+    if errors && [0, count / 2, count - 1].contains(&i) {
+        " + missing"
     } else {
-        String::new()
+        ""
+    }
+}
+
+/// Each local is written ten times. The number of live names grows with the number of merges.
+pub(super) fn guarded_overwrites(count: usize, errors: bool) -> String {
+    let names = count / 10;
+    long_function(
+        names,
+        (0..count).map(|i| {
+            format!(
+                "    if c == {i}:\n        v{} = v{} + 1{}\n",
+                i % names,
+                (i * 7) % names,
+                guarded_error(i, count, errors),
+            )
+        }),
+    )
+}
+
+/// Each branch adds a fact for a new name that later merges carry.
+pub(super) fn guarded_initializations(count: usize, errors: bool) -> String {
+    let writes = joined(count, "\n", |i| {
+        format!(
+            "    if mode == {i}:\n        w{i} = {i}{}",
+            guarded_error(i, count, errors)
+        )
+    });
+    format!("def handle(mode: int) -> None:\n{writes}\n")
+}
+
+/// One statement whose clauses each run `write`, after `count` facts that `fact` states. Every
+/// clause starts from the same facts, so forgetting them one at a time takes quadratic time.
+fn guarded_invalidations(
+    count: usize,
+    errors: bool,
+    fact: fn(usize, &str) -> String,
+    write: &str,
+) -> String {
+    let facts = joined(count, "\n", |i| fact(i, guarded_error(i, count, errors)));
+    let clauses = joined(count, "\n", |i| {
+        let keyword = if i == 0 { "if" } else { "elif" };
+        format!("    {keyword} other == {i}:\n        {write}")
+    });
+    format!("def handle(mode: int, other: int) -> None:\n    w = 0\n{facts}\n{clauses}\n")
+}
+
+/// Each clause gives the guard of every fact a new value.
+pub(super) fn guarded_guard_writes(count: usize, errors: bool) -> String {
+    let fact = |i, error: &str| format!("    if mode == {i}:\n        w{i} = {i}{error}");
+    guarded_invalidations(count, errors, fact, "mode = 0")
+}
+
+/// As above, but the test of each fact has passed, so all of them outlive every write.
+pub(super) fn guarded_active_guard_writes(count: usize, errors: bool) -> String {
+    let fact = |i, error: &str| {
+        format!(
+            "    if mode == {i}:\n        w{i} = {i}{error}\n    assert mode == {i}\n    mode = int()"
+        )
     };
-    format!("def handle(mode: int) -> None:\n{writes}\n{reads}")
+    guarded_invalidations(count, errors, fact, "mode = 0")
+}
+
+/// Each clause deletes the name that every fact is about.
+pub(super) fn guarded_deletes(count: usize, errors: bool) -> String {
+    let fact = |i, error: &str| format!("    if mode == {i}:\n        w = {i}{error}");
+    guarded_invalidations(count, errors, fact, "del w")
+}
+
+/// Each name is deleted while it has facts about one guard, then gains a fact about another guard,
+/// which a write removes. No fact is left, so the test at the end of each step finds none.
+pub(super) fn guarded_deleted_names(count: usize, errors: bool) -> String {
+    let steps = joined(count, "\n", |i| {
+        format!(
+            "    if a:\n        w{i} = {i}{}\n    else:\n        w{i} = 0\n    del w{i}\n    if b:\n        w{i} = 1\n    b = c\n    if a:\n        pass",
+            guarded_error(i, count, errors)
+        )
+    });
+    format!("def handle(a: bool, b: bool, c: bool) -> None:\n{steps}\n")
+}
+
+/// The facts prove that each name is initialized under the same test.
+fn guarded_initializations_with_reads(count: usize) -> String {
+    let mut source = guarded_initializations(count, false);
+    source.push_str(&joined(count, "\n", |i| {
+        format!("    if mode == {i}:\n        print(w{i})")
+    }));
+    source
 }
 
 /// A function that initializes `count` names in one branch under a single test of one guard,
@@ -118,7 +197,10 @@ fn guarded_initialization(c: &mut Criterion) {
     let mut group = c.benchmark_group("guarded_initialization");
     for (name, source) in [
         ("writes_750", guarded_initializations(750, false)),
-        ("writes_and_reads_460", guarded_initializations(460, true)),
+        (
+            "writes_and_reads_460",
+            guarded_initializations_with_reads(460),
+        ),
         (
             "assignments_under_one_guard_5k",
             assignments_under_one_guard(5000),
@@ -446,19 +528,7 @@ fn with_function(items: usize, body: impl Iterator<Item = String>) -> String {
 
 fn flow_merges(c: &mut Criterion) {
     let cases = [
-        (
-            "many_branches_2k",
-            long_function(
-                200,
-                (0..2000).map(|k| {
-                    format!(
-                        "    if c == {k}:\n        v{} = v{} + 1\n",
-                        k % 200,
-                        (k * 7) % 200
-                    )
-                }),
-            ),
-        ),
+        ("many_branches_2k", guarded_overwrites(2000, false)),
         (
             "many_loops_2k",
             long_function(

@@ -16,6 +16,31 @@ cost of retaining an open file’s syntax tree. `open_scopes` exercises the IDE
 scope trace. The other cases isolate definitions, reads, imports, captures,
 local usage, joins, class lookups, decorators, narrowing and stores.
 
+### Guarded facts
+
+`binding/guarded_` measures consecutive equality tests of one parameter. The
+`overwrite` cases initialize one local per ten branches and cycle through them
+as in `flow_merges/many_branches_2k`. The `distinct` cases initialize a new
+local in each branch. The `guard_write`, `active_guard_write` and `delete`
+cases follow such tests with one statement that has as many clauses, each of
+which gives the parameter a new value or deletes the local. In the `active`
+case every test has passed, so its facts outlive the writes. The `deleted_name`
+cases delete each local before the next test, so no test should find a fact.
+The error cases read an undefined name in the first, middle and last
+assignments. A full check verifies zero or three errors once, outside the
+timed region.
+
+The default size is 400 branches. Run the larger sweep separately:
+
+```sh
+PYREFLY_GUARDED_FACT_SWEEP=1 cargo bench -p pyrefly --bench micro -- 'binding/guarded_' --quick --noplot
+```
+
+Compare 4,000, 8,000 and 16,000 branches within each series. Doubling the
+input should take about twice as long. Scanning all live facts at every merge
+pushes that ratio toward four. The `delete` cases do take about four times as
+long, since each clause removes every fact about the local.
+
 # PyTorch benchmarks
 
 Real-world benchmarks over a large, pinned PyTorch checkout (15k+ Python files)

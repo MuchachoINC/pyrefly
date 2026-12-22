@@ -10,6 +10,7 @@
 
 use std::cell::LazyCell;
 use std::collections::HashSet;
+use std::env;
 use std::fmt::Write as _;
 use std::hint::black_box;
 use std::iter;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 
 use criterion::BatchSize;
+use criterion::Bencher;
 use criterion::Criterion;
 use criterion::criterion_group;
 use dupe::Dupe;
@@ -43,6 +45,7 @@ use crate::SHARED_STATE;
 use crate::check_module;
 use crate::check_module_at;
 use crate::checked;
+use crate::flow;
 use crate::joined;
 
 // ---------------------------------------------------------------------------
@@ -658,9 +661,22 @@ fn use_def_walk(c: &mut Criterion) {
     group.finish();
 }
 
-/// Time only binding. Criterion prepares a fresh transaction through exports
-/// before each sample and drops it afterwards. Build snippets inside the
-/// selected benchmark: CodSpeed may run each case in a separate process.
+/// Only binding is timed. Each iteration gets a fresh transaction through exports,
+/// which Criterion drops after the measurement.
+fn bench_binding(b: &mut Bencher, code: &Arc<FileContents>, require: Require) {
+    let handle = Handle::new(
+        ModuleName::from_str("bench"),
+        ModulePath::memory(PathBuf::from(BENCH_FILE)),
+        SysInfo::new(PythonVersion::default(), PythonPlatform::default()),
+    );
+    b.iter_batched_ref(
+        || SHARED_STATE.prepare_binding_benchmark(&handle, code.dupe(), require),
+        |bind| black_box(bind()),
+        BatchSize::PerIteration,
+    );
+}
+
+/// Build snippets inside the selected benchmark: CodSpeed may run each case in a separate process.
 fn binding(c: &mut Criterion) {
     let mut group = c.benchmark_group("binding");
     // Isolate insertion from the cost of visiting a definition. A pair of
@@ -679,19 +695,43 @@ fn binding(c: &mut Criterion) {
         );
     });
 
+    // Keep the large doubling sweep out of CodSpeed. Validate each selected input only once,
+    // outside the binding measurement, even when Criterion runs many batches.
+    let sizes: &[usize] = if env::var("PYREFLY_GUARDED_FACT_SWEEP").as_deref() == Ok("1") {
+        &[4000, 8000, 16000]
+    } else {
+        &[400]
+    };
+    let shapes: [(&str, fn(usize, bool) -> String); 6] = [
+        ("overwrite", flow::guarded_overwrites),
+        ("distinct", flow::guarded_initializations),
+        ("guard_write", flow::guarded_guard_writes),
+        ("active_guard_write", flow::guarded_active_guard_writes),
+        ("delete", flow::guarded_deletes),
+        ("deleted_name", flow::guarded_deleted_names),
+    ];
+    for (shape, generate) in shapes {
+        for (case, errors) in [("ok", false), ("error", true)] {
+            for &count in sizes {
+                let name = format!("guarded_{shape}_{case}_{count}");
+                let code = LazyCell::new(|| {
+                    let code = Arc::new(FileContents::from_source(generate(count, errors)));
+                    assert_eq!(
+                        check_module(code.dupe(), "bench", BENCH_FILE),
+                        if errors { 3 } else { 0 },
+                        "{name}"
+                    );
+                    code
+                });
+                group.bench_function(&name, |b| bench_binding(b, &code, Require::Errors));
+            }
+        }
+    }
+
     let mut bench = |name: &str, require: Require, generate: fn() -> String| {
         group.bench_function(name, |b| {
-            let handle = Handle::new(
-                ModuleName::from_str("bench"),
-                ModulePath::memory(PathBuf::from(BENCH_FILE)),
-                SysInfo::new(PythonVersion::default(), PythonPlatform::default()),
-            );
             let code = Arc::new(FileContents::from_source(generate()));
-            b.iter_batched_ref(
-                || SHARED_STATE.prepare_binding_benchmark(&handle, code.dupe(), require),
-                |bind| black_box(bind()),
-                BatchSize::PerIteration,
-            );
+            bench_binding(b, &code, require);
         });
     };
 
