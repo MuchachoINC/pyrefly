@@ -2004,7 +2004,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // An implicit `Any` that comes from a type variable declared as the return of
                 // `__new__` stands for that annotation, not for a missing one.
                 let keeps_constructed_class = match &ret {
-                    Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => true,
+                    Type::Any(style) if style.is_error() => true,
                     Type::Any(AnyStyle::Implicit) => !new_method
                         .toplevel_callable_signatures()
                         .any(|(signature, _)| matches!(signature.ret, Type::Quantified(_))),

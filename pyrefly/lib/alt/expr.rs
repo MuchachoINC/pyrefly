@@ -1463,7 +1463,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                     "The return type of this lambda is unknown; it is inferred as an implicit `Any`".to_owned(),
                                 );
                             }
-                            Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => self.error_unknown_from_error(
+                            Type::Any(style) if style.is_error() => self.error_unknown_from_error(
                                 callable_errors,
                                 lambda.body.range(),
                                 lambda.body.range(),
@@ -3337,7 +3337,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     ),
                 );
             }
-            Type::Any(AnyStyle::Error | AnyStyle::MissingImport) if from_error_here => self
+            Type::Any(style) if style.is_error() && from_error_here => self
                 .error_unknown_from_error(
                     errors,
                     x.attr.range,
@@ -3951,7 +3951,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let mut failures = Vec::new();
                     for member in specialized {
                         let snapshot = self.solver().snapshot_reachable_vars(&roots);
-                        let member_errors = if matches!(index_ty, Type::Any(AnyStyle::Error | AnyStyle::MissingImport)) {
+                        let member_errors = if index_ty.is_error() {
                             self.error_swallower()
                         } else {
                             self.error_collector()

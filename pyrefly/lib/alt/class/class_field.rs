@@ -2482,7 +2482,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 "This expression is implicitly inferred to be `Any`. Please provide an explicit type annotation.".to_owned(),
                             );
                         }
-                        Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => {
+                        Type::Any(style) if style.is_error() => {
                             let value_range = self.target_value_range(binding).unwrap_or(range);
                             self.error_unknown_from_error(
                                 errors,

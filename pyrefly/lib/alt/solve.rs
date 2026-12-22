@@ -5501,7 +5501,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     )
                 }
             }
-            Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => match_args,
+            Type::Any(style) if style.is_error() => match_args,
             _ => self.error_with_context(
                 errors,
                 range,
@@ -5754,13 +5754,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         ),
                     );
                 }
-                Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => self
-                    .error_unknown_from_error(
-                        errors,
-                        name_range,
-                        expr.range(),
-                        format!("The type of `{name}`"),
-                    ),
+                Type::Any(style) if style.is_error() => self.error_unknown_from_error(
+                    errors,
+                    name_range,
+                    expr.range(),
+                    format!("The type of `{name}`"),
+                ),
                 Type::Any(AnyStyle::Explicit) => {
                     self.error_explicit_any_use(errors, name_range, format!("The type of `{name}`"))
                 }
@@ -6139,13 +6138,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             .to_owned(),
                     );
                 }
-                Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => self
-                    .error_unknown_from_error(
-                        errors,
-                        range,
-                        range,
-                        "The type of the returned value",
-                    ),
+                Type::Any(style) if style.is_error() => self.error_unknown_from_error(
+                    errors,
+                    range,
+                    range,
+                    "The type of the returned value",
+                ),
                 Type::Any(AnyStyle::Explicit) => {
                     self.error_explicit_any_use(errors, range, "The type of the returned value")
                 }

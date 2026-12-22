@@ -1166,7 +1166,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::Any(AnyStyle::Implicit) => {
                 self.error(errors, range, unknown_kind, unknown.to_owned());
             }
-            Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => {
+            Type::Any(style) if style.is_error() => {
                 self.error_unknown_from_error(errors, range, range, subject)
             }
             Type::Any(AnyStyle::Explicit) => self.error_explicit_any_use(errors, range, subject),
