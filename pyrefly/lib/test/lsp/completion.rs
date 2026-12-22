@@ -11,6 +11,8 @@ use lsp_types::CompletionItem;
 use lsp_types::CompletionItemKind;
 use lsp_types::CompletionItemTag;
 use lsp_types::CompletionItemTextEdit;
+use lsp_types::Contents;
+use lsp_types::Hover;
 use lsp_types::Position;
 use lsp_types::Range;
 use lsp_types::TextEdit;
@@ -18,8 +20,11 @@ use pretty_assertions::assert_eq;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::sys_info::PythonVersion;
 use ruff_text_size::TextSize;
+use serde::Deserialize;
 
+use crate::lsp::wasm::completion::AutoImportCompletionData;
 use crate::lsp::wasm::completion::CompletionOptions;
+use crate::lsp::wasm::hover::get_hover;
 use crate::state::lsp::ImportFormat;
 use crate::state::require::Require;
 use crate::state::state::State;
@@ -6159,6 +6164,354 @@ This has documentation.
         .trim(),
         report.trim(),
     );
+}
+
+/// The documentation that the editor shows for `item`, after `completionItem/resolve`.
+fn item_documentation(
+    transaction: &Transaction<'_>,
+    handle: &Handle,
+    item: CompletionItem,
+) -> String {
+    let documentation = item.documentation.or_else(|| {
+        let data = AutoImportCompletionData::deserialize(item.data?)
+            .expect("completion item data should decode");
+        transaction.auto_import_documentation(handle, &data)
+    });
+    match documentation {
+        Some(lsp_types::Documentation::MarkupContent(content)) => content.value,
+        Some(lsp_types::Documentation::String(value)) => value,
+        None => "(none)".to_owned(),
+    }
+}
+
+fn stub_with_source_env() -> TestEnv {
+    let mut env = TestEnv::new();
+    env.add_with_path(
+        "lib",
+        "lib.pyi",
+        r#"
+from typing import Annotated, overload
+class Doc:
+    def __init__(self, documentation: str, /) -> None: ...
+from lib_impl import wrapped as wrapped
+class Packet:
+    ttl: int
+    label: str
+    def show(self) -> None: ...
+    def summary(self) -> str:
+        """Stub documentation."""
+        ...
+    @overload
+    def get(self, key: int) -> int: ...
+    @overload
+    def get(self, key: str) -> str: ...
+    @overload
+    def fetch(self, key: int) -> int: ...
+    @overload
+    def fetch(self, key: str) -> str: ...
+    @overload
+    def pick(self, key: int) -> int: ...
+    @overload
+    def pick(self, key: str) -> str: ...
+    @property
+    def name(self) -> str: ...
+    @name.setter
+    def name(self, value: str) -> None: ...
+@overload
+def parse(data: bytes) -> Packet: ...
+@overload
+def parse(data: str) -> Packet: ...
+def build(flag: bool) -> Packet: ...
+def configure(level: Annotated[int, Doc("Stub level documentation.")]) -> None: ...
+def alias() -> int: ...
+"#,
+    );
+    env.add_with_path(
+        "lib",
+        "lib.py",
+        r#"
+from typing import overload
+from typing import overload as ov
+from lib_impl import implementation as alias
+class Packet:
+    def __init__(self) -> None:
+        self.ttl = 64
+        """Time to live."""
+    def show(self) -> None:
+        """Print the packet."""
+    def summary(self) -> str:
+        """Source documentation."""
+        return ""
+    @overload
+    def get(self, key: int) -> int: ...
+    @overload
+    def get(self, key: str) -> str: ...
+    def get(self, key):
+        """Get a field."""
+    @ov
+    def fetch(self, key: int) -> int: ...
+    @ov
+    def fetch(self, key: str) -> str: ...
+    def fetch(self, key):
+        """Fetch a field."""
+        return key
+    @overload
+    def pick(self, key: int) -> int:
+        """Pick a field by index."""
+    @overload
+    def pick(self, key: str) -> str: ...
+    def pick(self, key):
+        return key
+    @property
+    def label(self) -> str:
+        """The packet label."""
+        return ""
+    @property
+    def name(self) -> str:
+        """The packet name."""
+        return ""
+    @name.setter
+    def name(self, value: str) -> None:
+        """Set the packet name."""
+def build(flag: bool) -> Packet:
+    """Build a packet.
+
+    Args:
+        flag: Turn on the flag.
+    """
+    return Packet()
+def configure(level: int) -> None:
+    """Configure the packet."""
+@overload
+def parse(data: bytes) -> Packet: ...
+@overload
+def parse(data: str) -> Packet: ...
+def parse(data):
+    """Parse a packet."""
+    return Packet()
+def wrapped() -> int:
+    """Wrapper documentation."""
+    return 1
+"#,
+    );
+    env.add_with_path(
+        "lib_impl",
+        "lib_impl.pyi",
+        r#"
+def implementation() -> int: ...
+def wrapped() -> int: ...
+"#,
+    );
+    env.add_with_path(
+        "lib_impl",
+        "lib_impl.py",
+        r#"
+def implementation() -> int:
+    """Implementation documentation."""
+    return 1
+def wrapped() -> int:
+    """Implementation of the wrapper."""
+    return 1
+"#,
+    );
+    env
+}
+
+// Bug: https://github.com/pyrefly-org/pyrefly/issues/4057. When the stub declares a symbol
+// without a docstring, completion shows no documentation, but hover shows the source docstring.
+// Keyword-argument completion already reads the source. Stub `Doc` parameter documentation is
+// shown.
+#[test]
+fn completion_docstring_from_source_when_stub_has_none() {
+    let main = r#"
+import lib
+from lib import Packet, build
+lib.Packet().
+#            ^
+from lib import 
+#               ^
+lib.
+#   ^
+bui
+#  ^
+build(fla
+#        ^
+"#;
+    let mut env = stub_with_source_env();
+    env.add("main", main);
+    let (state, handle) = env.to_state();
+    let handle = &handle("main");
+    let transaction = &state.transaction();
+    let surfaces = [
+        "attribute",
+        "from-import",
+        "module attribute",
+        "name",
+        "keyword argument",
+    ];
+    let report = surfaces
+        .into_iter()
+        .zip(extract_cursors_for_test(main))
+        .flat_map(|(surface, position)| {
+            transaction
+                .completion(handle, position, ImportFormat::Absolute, true, None)
+                .into_iter()
+                .filter(|item| {
+                    [
+                        "ttl",
+                        "label",
+                        "show",
+                        "summary",
+                        "get",
+                        "fetch",
+                        "pick",
+                        "name",
+                        "build",
+                        "configure",
+                        "alias",
+                        "parse",
+                        "wrapped",
+                        "flag=",
+                    ]
+                    .contains(&item.label.as_str())
+                })
+                .map(move |item| {
+                    let label = item.label.clone();
+                    let documentation = item_documentation(transaction, handle, item);
+                    format!("{surface}: {label}: {documentation}")
+                })
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        r#"
+attribute: fetch: (none)
+attribute: get: (none)
+attribute: label: (none)
+attribute: name: (none)
+attribute: pick: (none)
+attribute: show: (none)
+attribute: summary: Stub documentation.
+attribute: ttl: (none)
+from-import: alias: (none)
+from-import: build: (none)
+from-import: configure: **Parameter `level`**
+Stub level documentation.
+from-import: parse: (none)
+from-import: wrapped: (none)
+module attribute: alias: (none)
+module attribute: build: (none)
+module attribute: configure: **Parameter `level`**
+Stub level documentation.
+module attribute: parse: (none)
+module attribute: wrapped: (none)
+name: build: (none)
+keyword argument: flag=: **Parameter `flag`**
+Turn on the flag.
+"#
+        .trim(),
+        report
+    );
+}
+
+// The source documentation that hover shows for the symbols of `stub_with_source_env`, which
+// completion should match. Bug: hover misses the documented implementation of an overloaded
+// function (`get`, `fetch`, `parse`) and the source property behind a stub field (`label`). Hover
+// also misses an instance attribute (`ttl`), which is out of scope. `fetch` uses an alias of
+// `overload`.
+#[test]
+fn hover_docstring_from_source_when_stub_has_none() {
+    let main = r#"
+import lib
+lib.Packet().show
+#             ^
+lib.Packet().get
+#             ^
+lib.Packet().name
+#             ^
+lib.Packet().ttl
+#             ^
+lib.Packet().fetch
+#             ^
+lib.Packet().pick
+#             ^
+lib.Packet().label
+#             ^
+lib.alias
+#    ^
+lib.parse
+#    ^
+lib.wrapped
+#    ^
+"#;
+    let mut env = stub_with_source_env();
+    env.add("main", main);
+    let (state, handle) = env.to_state();
+    let handle = handle("main");
+    let transaction = state.transaction();
+    let documentation = [
+        "Print the packet.",
+        "Get a field.",
+        "The packet name.",
+        "Time to live.",
+        "Fetch a field.",
+        "Pick a field by index.",
+        "The packet label.",
+        "Implementation documentation.",
+        "Parse a packet.",
+        "Wrapper documentation.",
+    ];
+    let report = documentation
+        .into_iter()
+        .zip(extract_cursors_for_test(main))
+        .map(|(documentation, position)| {
+            let hover = match get_hover(&transaction, &handle, position, false) {
+                Some(Hover {
+                    contents: Contents::MarkupContent(markup),
+                    ..
+                }) => markup.value,
+                _ => String::new(),
+            };
+            format!("{documentation} {}", hover.contains(documentation))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        "Print the packet. true
+Get a field. false
+The packet name. true
+Time to live. false
+Fetch a field. false
+Pick a field by index. true
+The packet label. false
+Implementation documentation. true
+Parse a packet. false
+Wrapper documentation. true",
+        report
+    );
+}
+
+// Bug: https://github.com/pyrefly-org/pyrefly/issues/4057. Auto-import completion resolve shows
+// no documentation when the stub declares the symbol without a docstring.
+#[test]
+fn auto_import_completion_docstring_from_source_when_stub_has_none() {
+    let main = r#"
+buil
+#   ^
+"#;
+    let mut env = stub_with_source_env();
+    env.add("main", main);
+    let (state, handle) = env.to_state();
+    let handle = handle("main");
+    let position = extract_cursors_for_test(main)[0];
+    let transaction = state.transaction();
+    let item = transaction
+        .completion(&handle, position, ImportFormat::Absolute, true, None)
+        .into_iter()
+        .find(|item| item.label == "build")
+        .expect("expected an auto-import completion for `build`");
+    assert!(item.data.is_some(), "expected auto-import data");
+    assert_eq!("(none)", item_documentation(&transaction, &handle, item));
 }
 
 // Regression test for https://github.com/pyrefly-org/pyrefly/issues/1257.
