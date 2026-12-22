@@ -25,7 +25,9 @@ use crate::test::util::TestEnv;
 use crate::test::util::code_frame_of_source_at_range;
 use crate::test::util::extract_cursors_for_test;
 use crate::test::util::get_batched_lsp_operations_report;
+use crate::test::util::get_batched_lsp_operations_report_allow_error;
 use crate::test::util::mk_multi_file_state;
+use crate::test::util::shape_extensions_env;
 
 fn get_test_report(
     state: &State,
@@ -1072,6 +1074,148 @@ References:
     );
 }
 
+// Python applies NFKC normalization to identifiers, so a name spelled in full-width letters is the
+// same name wherever it is read. The report's cursor marks take one byte per character, so this test
+// looks up the references at an offset.
+#[test]
+fn references_to_identifier_spelled_with_full_width_letters() {
+    let code = "\nｗｉｄｔｈ = 1\nprint(ｗｉｄｔｈ)\n";
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, true);
+    let handle = handles.get("main").unwrap();
+    let transaction = state.transaction();
+    let module = transaction.get_module_info(handle).unwrap();
+    let references: Vec<String> = transaction
+        .find_local_references(
+            handle,
+            TextSize::try_from(code.find("ｗｉｄｔｈ").unwrap()).unwrap(),
+            ReferenceOptions::all(true),
+        )
+        .into_iter()
+        .map(|range| module.display_pos(range.start()).to_string())
+        .collect();
+    assert_eq!(references, ["2:1", "3:7"]);
+}
+
+// An import of a name from its own module resolves to the name's definition, also when it spells the
+// name with characters that Python normalizes.
+#[test]
+fn references_through_import_spelled_with_full_width_letters() {
+    let report = reference_modes(&[(
+        "main",
+        "def width(): ...\n#   ^\ndef foo():\n    from main import ｗｉｄｔｈ\n    ｗｉｄｔｈ\n",
+    )]);
+    assert_eq!(
+        report.trim(),
+        r#"
+references: 1:5, 5:5
+without reassignments: 1:5, 5:5
+highlights: 1:5, 5:5
+"#
+        .trim(),
+        "{report}"
+    );
+}
+
+// The target of a comprehension can be an item of a variable, which reads the variable.
+#[test]
+fn references_include_base_of_item_target_in_comprehension() {
+    let code = r#"
+foo = [0]
+# ^
+bar = [1 for foo[0] in [2, 3]]
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_test_report(state, handle, position, true)
+    });
+    assert_eq!(
+        r#"
+# main.py
+2 | foo = [0]
+      ^
+References:
+2 | foo = [0]
+    ^^^
+4 | bar = [1 for foo[0] in [2, 3]]
+                 ^^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// A class body's `nonlocal __class__` assigns the implicit `__class__` of the enclosing method, so
+// the reads of that `__class__` are references of the assignment.
+#[test]
+fn references_to_nonlocal_class_cell_assignment() {
+    let code = r#"
+class Foo:
+    def bar(self) -> None:
+        class Baz:
+            x = __class__
+        class Qux:
+            nonlocal __class__
+            __class__ = 42
+#           ^
+        print(__class__)
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_test_report(state, handle, position, true)
+    });
+    assert_eq!(
+        r#"
+# main.py
+8 |             __class__ = 42
+                ^
+References:
+3 |     def bar(self) -> None:
+        ^
+5 |             x = __class__
+                    ^^^^^^^^^
+7 |             nonlocal __class__
+                         ^^^^^^^^^
+8 |             __class__ = 42
+                ^^^^^^^^^
+10 |         print(__class__)
+                   ^^^^^^^^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// A string with an escape sequence, or one made of several parts, is parsed as a type without the
+// source ranges of its names, so they are not references.
+#[test]
+fn references_leave_out_names_in_strings_with_escapes() {
+    let code = r#"
+class Foo: ...
+#     ^
+x: "Foo"
+y: "\x46oo"
+z: "list[Fo\x6f]"
+w: "Fo" "o"
+v: "list[" "Foo]"
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[("main", code)],
+        |state, handle, position| get_test_report(state, handle, position, true),
+    );
+    assert_eq!(
+        r#"
+# main.py
+2 | class Foo: ...
+          ^
+References:
+2 | class Foo: ...
+          ^^^
+4 | x: "Foo"
+        ^^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
 #[test]
 fn references_to_normalized_identifier() {
     // Python applies NFKC normalization to identifiers, so `𝒞` and `C` are the same name.
@@ -2054,5 +2198,42 @@ highlights: 1:5, 4:5, 6:22, 7:1
 "#
         .trim(),
         "{report}"
+    );
+}
+
+// A shape string with an escape sequence is parsed without the source ranges of its names, so IDE
+// features do not take its reads for names in the source.
+#[test]
+fn test_references_leave_out_shape_string_with_escape() {
+    let code = r#"
+from typing import Any
+from shape_extensions import Shaped, shape_vars
+
+type Alias = Any
+
+@shape_vars("N")
+def f(exact: Shaped[int, "Alias"], escaped: Shaped[int, "\x41lias"]) -> None: ...
+"#;
+    let mut env = shape_extensions_env();
+    env.add("main", code);
+    let (state, handle) = env.to_state();
+    let string_at = |text: &str| {
+        TextRange::at(
+            TextSize::try_from(code.find(text).unwrap()).unwrap(),
+            TextSize::try_from(text.len()).unwrap(),
+        )
+    };
+    let references = state.transaction().find_local_references(
+        &handle("main"),
+        string_at("Alias =").start(),
+        ReferenceOptions::all(false),
+    );
+    let exact = string_at(r#""Alias""#);
+    assert_eq!(
+        references,
+        [TextRange::new(
+            exact.start() + TextSize::from(1),
+            exact.end() - TextSize::from(1)
+        )]
     );
 }

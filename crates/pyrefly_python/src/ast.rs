@@ -194,6 +194,14 @@ impl Ast {
             .body)
     }
 
+    /// Whether the names that `parse_type_literal` finds in `x` have the ranges that they have in
+    /// `source`. Escape sequences and implicitly concatenated parts shift the ranges of the names
+    /// parsed from a string.
+    pub fn is_exact_type_literal(x: &ExprStringLiteral, source: &str) -> bool {
+        x.as_single_part_string()
+            .is_some_and(|part| &source[part.content_range()] == part.as_str())
+    }
+
     pub fn parse_type_literal(x: &ExprStringLiteral, source: &str) -> anyhow::Result<Expr> {
         let parsed = parse_type_annotation(x, source)?;
         match parsed.kind() {

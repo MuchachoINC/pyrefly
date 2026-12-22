@@ -583,8 +583,7 @@ fn definition_matcher(
 /// built from it. Only strings whose source text is exactly their value are parsed: escapes
 /// or implicit concatenation shift the ranges of the names parsed from a string.
 pub(crate) fn exact_forward_ref(literal: &ExprStringLiteral, source: &str) -> Option<Expr> {
-    let part = literal.as_single_part_string()?;
-    if &source[part.content_range()] == part.as_str() {
+    if Ast::is_exact_type_literal(literal, source) {
         Ast::parse_type_literal(literal, source).ok()
     } else {
         None
@@ -6015,132 +6014,134 @@ impl<'a> Transaction<'a> {
         options: ReferenceOptions,
     ) -> Option<Vec<TextRange>> {
         let mut references = Vec::new();
-        if let Some(mod_module) = self.get_ast(handle) {
-            let mut definition_ranges = HashSet::from([definition_range]);
-            if options.include_reassignments
-                && let Some((_, declarations)) = self.declaration_group(handle, definition_range)
-            {
-                definition_ranges.extend(declarations);
-            }
-            references.extend(
-                definition_ranges
-                    .iter()
-                    .copied()
-                    .filter(|range| *range != definition_range),
-            );
-            let is_valid_key = |key: &Key| {
-                self.local_definition_range(handle, key)
-                    .is_some_and(|location| definition_ranges.contains(&location))
-            };
-            let answers = self.get_answers(handle);
-            if let Some(answers) = &answers {
-                let bindings = answers.bindings();
-                references.extend(bindings.dunder_all_entries().iter().filter_map(|entry| {
-                    (entry.id == *expected_name
-                        && bindings
-                            .dunder_all_binding(&entry.id)
-                            .is_some_and(is_valid_key))
-                    .then_some(entry.range)
-                }));
-            }
-            // With the reads that other definitions share, a read counts when one of the definitions
-            // reaches it, from the module's def-use index. With the other assignments, so does a
-            // read that an import of the name reaches when the import resolves to one of them, as
-            // `from m import x` in `m` does, also through a module that re-exports `x`: such an
-            // import is another assignment of the name. A read also counts when its
-            // go-to-definition lands on one of the definitions, which is the only test without the
-            // shared reads. With the other assignments, the index finds every such read too, so
-            // the test is left out; without them, go-to-definition can go to a definition that the
-            // read does not reach: after `class X` and `X = decorate(X)`, a read of `X` goes to the
-            // class.
-            let uses: Option<Vec<&[ShortIdentifier]>> = options.include_shared_reads.then(|| {
-                let Some(answers) = &answers else {
-                    return Vec::new();
-                };
-                let bindings = answers.bindings();
-                let index = answers.def_use_index();
-                let assignments = definition_ranges.iter().filter_map(|range| {
-                    bindings.key_to_idx_hashed_opt(Hashed::new(&Key::Definition(
-                        ShortIdentifier::from_text_range(*range),
-                    )))
-                });
-                let imports = if options.include_reassignments {
-                    index.imports()
-                } else {
-                    &[]
-                };
-                let imports = imports.iter().copied().filter(|idx| {
-                    matches!(bindings.get(*idx), Binding::Import(import) if import.name == *expected_name)
-                        && self
-                            .local_definition_range(handle, bindings.idx_to_key(*idx))
-                            .is_some_and(|range| definition_ranges.contains(&range))
-                });
-                assignments.chain(imports).map(|idx| index.uses(idx)).collect()
-            });
-            let preference = FindPreference {
-                import_behavior: ImportBehavior::StopAtRenamedImports,
-                prefer_pyi: false,
-                ..Default::default()
-            };
-            let walk = answers
-                .as_deref()
-                .map(|answers| RefCell::new(answers.bindings().use_def()));
-            let test_go_to_definition = uses.is_none() || !options.include_reassignments;
-            let is_valid_use = |x: &ExprName| {
-                x.id() == expected_name
-                    && (uses.as_ref().is_some_and(|uses| {
-                        // Each definition's uses are in source order.
-                        uses.iter().any(|uses| {
-                            uses.binary_search_by_key(&x.range().start(), |read| {
-                                read.range().start()
-                            })
-                            .is_ok()
-                        })
-                    }) || test_go_to_definition
-                        && walk.as_ref().is_some_and(|walk| {
-                            self.find_export_for_read(
-                                &mut walk.borrow_mut(),
-                                handle,
-                                ShortIdentifier::expr_name(x),
-                                preference,
-                            )
-                            .is_some_and(|(def_handle, export)| {
-                                def_handle.path() == handle.path()
-                                    && definition_ranges.contains(&export.location)
-                            })
-                        }))
-            };
-            let module_info = self.get_module_info(handle);
-            // Only strings that mention the name can hold a forward reference to it.
-            let forward_ref = |x: &ExprStringLiteral| {
-                let source = module_info.as_ref()?.contents();
-                if x.value.to_str().contains(expected_name.as_str()) {
-                    exact_forward_ref(x, source)
-                } else {
-                    None
-                }
-            };
-            fn f(
-                x: &Expr,
-                is_valid_use: &impl Fn(&ExprName) -> bool,
-                forward_ref: &impl Fn(&ExprStringLiteral) -> Option<Expr>,
-                res: &mut Vec<TextRange>,
-            ) {
-                if let Expr::Name(x) = x
-                    && is_valid_use(x)
-                {
-                    res.push(x.range());
-                }
-                if let Expr::StringLiteral(x) = x
-                    && let Some(parsed) = forward_ref(x)
-                {
-                    f(&parsed, is_valid_use, forward_ref, res);
-                }
-                x.recurse(&mut |x| f(x, is_valid_use, forward_ref, res));
-            }
-            mod_module.visit(&mut |x| f(x, &is_valid_use, &forward_ref, &mut references));
+        let Some(answers) = self.get_answers(handle) else {
+            return Some(references);
+        };
+        let bindings = answers.bindings();
+        let mut definition_ranges = HashSet::from([definition_range]);
+        if options.include_reassignments
+            && let Some((_, declarations)) = self.declaration_group(handle, definition_range)
+        {
+            definition_ranges.extend(declarations);
         }
-
+        references.extend(
+            definition_ranges
+                .iter()
+                .copied()
+                .filter(|range| *range != definition_range),
+        );
+        let is_valid_key = |key: &Key| {
+            self.local_definition_range(handle, key)
+                .is_some_and(|location| definition_ranges.contains(&location))
+        };
+        references.extend(bindings.dunder_all_entries().iter().filter_map(|entry| {
+            (entry.id == *expected_name
+                && bindings
+                    .dunder_all_binding(&entry.id)
+                    .is_some_and(is_valid_key))
+            .then_some(entry.range)
+        }));
+        let index = answers.def_use_index();
+        let definition_key = |range: TextRange| {
+            bindings.key_to_idx_hashed_opt(Hashed::new(&Key::Definition(
+                ShortIdentifier::from_text_range(range),
+            )))
+        };
+        let assignments: Vec<Idx<Key>> = definition_ranges
+            .iter()
+            .copied()
+            .filter_map(definition_key)
+            .collect();
+        // The imports that bind the name, as `from m import x` does in `m`. An import under another
+        // name binds that name, whose reads are not references of this one.
+        let imports: Vec<Idx<Key>> = index
+            .imports()
+            .iter()
+            .copied()
+            .filter(|idx| {
+                matches!(
+                    bindings.get(*idx),
+                    Binding::Import(import)
+                        if import.name == *expected_name
+                            && !matches!(import.alias, ImportAlias::Renamed(_))
+                )
+            })
+            .collect();
+        // With the reads that other definitions share, a read counts when one of the definitions
+        // reaches it, from the module's def-use index. With the other assignments, so does a read
+        // that an import of the name reaches when the import resolves to one of them, as
+        // `from m import x` in `m` does, also through a module that re-exports `x`: such an import
+        // is another assignment of the name. A read also counts when its go-to-definition lands on
+        // one of the definitions, which is the only test without the shared reads. With the other
+        // assignments, the index finds every such read too, so the test is left out; without them,
+        // go-to-definition can go to a definition that the read does not reach: after `class X`
+        // and `X = decorate(X)`, a read of `X` goes to the class.
+        let shared: Vec<Idx<Key>> = if options.include_shared_reads {
+            let shared_imports = imports.iter().copied().filter(|idx| {
+                options.include_reassignments && is_valid_key(bindings.idx_to_key(*idx))
+            });
+            assignments.iter().copied().chain(shared_imports).collect()
+        } else {
+            Vec::new()
+        };
+        let test_go_to_definition = !options.include_shared_reads || !options.include_reassignments;
+        // Go-to-definition from a read lands on one of the definitions only when the read reaches
+        // one of them, an assignment of the name in the same scope, which can rebind a class that
+        // go-to-definition goes to, or an import of the name, which go-to-definition resolves.
+        let others: Vec<Idx<Key>> = if test_go_to_definition {
+            let scope = reference_assignment_group(bindings, expected_name, definition_range)
+                .into_iter()
+                .flat_map(|(static_range, branches)| {
+                    branches
+                        .iter()
+                        .map(|branch| branch.value_key)
+                        .chain(definition_key(static_range))
+                });
+            assignments
+                .iter()
+                .copied()
+                .chain(scope)
+                .chain(imports)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut reads: Vec<(ShortIdentifier, bool)> = shared
+            .iter()
+            .flat_map(|idx| index.uses(*idx).iter().map(|read| (*read, true)))
+            .chain(
+                others
+                    .iter()
+                    .flat_map(|idx| index.uses(*idx).iter().map(|read| (*read, false))),
+            )
+            .collect();
+        // The reads that the shared definitions reach come first among those at one position.
+        reads.sort_by_key(|(read, shared)| (read.range().start(), !shared));
+        reads.dedup_by_key(|(read, _)| read.range().start());
+        let preference = FindPreference {
+            import_behavior: ImportBehavior::StopAtRenamedImports,
+            prefer_pyi: false,
+            ..Default::default()
+        };
+        let mut walk = bindings.use_def();
+        // A type read from a docstring, or a name in a string whose escapes or parts shift the
+        // ranges of its names, is not a name in the source, so it is never a reference.
+        references.extend(
+            reads
+                .into_iter()
+                .filter(|(read, shared)| {
+                    !bindings.in_docstring_type(read.range())
+                        && !bindings.in_inexact_string(read.range())
+                        && (*shared
+                            || self
+                                .find_export_for_read(&mut walk, handle, *read, preference)
+                                .is_some_and(|(def_handle, export)| {
+                                    def_handle.path() == handle.path()
+                                        && definition_ranges.contains(&export.location)
+                                }))
+                })
+                .map(|(read, _)| read.range()),
+        );
         Some(references)
     }
 

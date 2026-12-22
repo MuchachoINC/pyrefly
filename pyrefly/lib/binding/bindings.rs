@@ -577,6 +577,9 @@ pub(crate) struct Bindings {
     annotated_metadata_ranges: Vec<TextRange>,
     /// Ranges of the types that were read from docstrings, sorted and non-overlapping.
     docstring_type_ranges: Vec<TextRange>,
+    /// Ranges of the strings parsed as types whose names do not have the ranges of their source,
+    /// sorted and non-overlapping.
+    inexact_string_ranges: Vec<TextRange>,
     /// Ranges of inactive code, sorted and non-overlapping.
     inactive_ranges: Vec<TextRange>,
     /// Each entry records an `__all__` name and its range without string delimiters.
@@ -702,6 +705,8 @@ pub(crate) struct BindingsBuilder<'a> {
     pub(crate) annotated_metadata_ranges: Vec<TextRange>,
     /// Ranges of the types that were read from docstrings.
     pub(crate) docstring_type_ranges: Vec<TextRange>,
+    /// Ranges of the strings parsed as types whose names do not have the ranges of their source.
+    pub(crate) inexact_string_ranges: Vec<TextRange>,
     /// Ranges of code that follows an exit taken only because of a test of the environment, e.g.
     /// the code after `if sys.version_info < (3, 13): return`. See `Bindings::in_inactive_code`.
     inactive_ranges: Vec<TextRange>,
@@ -912,6 +917,13 @@ impl Bindings {
     /// of the AST, so IDE features that find references by scanning the AST do not see it.
     pub(crate) fn in_docstring_type(&self, range: TextRange) -> bool {
         ranges_contain(&self.docstring_type_ranges, range)
+    }
+
+    /// Whether `range` lies inside a string parsed as a type whose names do not have the ranges that
+    /// they have in the source, such as a string with an escape sequence (see
+    /// `Ast::is_exact_type_literal`). Their reads are not where the names are in the source.
+    pub(crate) fn in_inexact_string(&self, range: TextRange) -> bool {
+        ranges_contain(&self.inexact_string_ranges, range)
     }
 
     /// Look up pre-computed class fields by `ClassDefId`. Returns `None` if the module has no class
@@ -1452,6 +1464,7 @@ impl Bindings {
             module_info: module_info.dupe(),
             annotated_metadata_ranges: Vec::new(),
             docstring_type_ranges: Vec::new(),
+            inexact_string_ranges: Vec::new(),
             inactive_ranges: Vec::new(),
             lookup,
             sys_info,
@@ -1682,6 +1695,7 @@ impl Bindings {
             module_ranges,
             annotated_metadata_ranges: merge_ranges(builder.annotated_metadata_ranges),
             docstring_type_ranges: merge_ranges(builder.docstring_type_ranges),
+            inexact_string_ranges: merge_ranges(builder.inexact_string_ranges),
             inactive_ranges: merge_ranges(builder.inactive_ranges),
             dunder_all_entries,
             dunder_slots_entries: Vec::new(),

@@ -512,6 +512,9 @@ impl BindingsBuilder<'_> {
             );
             return false;
         };
+        if !Ast::is_exact_type_literal(shape, self.module_info.contents()) {
+            self.inexact_string_ranges.push(shape.range());
+        }
         arguments.elts[1] = parsed;
         self.shape_declarations
             .shaped_annotations
