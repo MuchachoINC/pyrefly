@@ -1043,6 +1043,113 @@ def intervening_write(a: bool, b: bool):
 );
 
 testcase!(
+    test_guarded_initialization_compound_tests,
+    r#"
+def every_alternative(a: int):
+    if a == 1:
+        x = 1
+    ok = (a > 0 and a == 1) or a == 1
+    if ok:
+        print(x)
+
+def later_operand(a: int):
+    if a == 1:
+        x = 1
+    ok = a > 0 and a == 1
+    if ok:
+        print(x)
+
+def first_alternative_only(a: int):
+    if a == 1:
+        x = 1
+    match a:
+        case 1 | 2:
+            print(x)  # E: `x` may be uninitialized
+
+def last_alternative_only(a: int):
+    if a == 1:
+        x = 1
+    match a:
+        case 2 | 1:
+            print(x)  # E: `x` may be uninitialized
+
+def whole_floats(a: float):
+    if a == 1.0:
+        x = 1
+    if a == 1.0:
+        print(x)
+    if a == 2.0:
+        print(x)  # E: `x` may be uninitialized
+"#,
+);
+
+// Once a test has passed, the name is initialized whatever its guard becomes, until it is deleted.
+testcase!(
+    test_guarded_initialization_guard_rewritten_after_test,
+    r#"
+from typing import Literal, assert_type
+
+def initialized(a: bool, b: bool):
+    if a:
+        x = 1
+    assert a
+    a = b
+    print(x)
+
+def assigned_after_test(a: bool, b: bool, c: bool):
+    if a:
+        x = 1
+    assert a
+    a = b
+    if a:
+        x = 2
+    a = c
+    if a:
+        assert_type(x, Literal[1, 2])
+
+def tested_on_one_path(a: bool, b: bool, c: bool):
+    if a:
+        x = 1
+    if b:
+        assert a
+        a = c
+    if a:
+        print(x)
+    print(x)  # E: `x` may be uninitialized
+
+def deleted(a: bool, b: bool):
+    if a:
+        x = 1
+    assert a
+    a = b
+    del x
+    if a:
+        print(x)  # E: `x` is uninitialized
+
+def deleted_before_write(a: int, b: int):
+    if a > 1:
+        x = 1
+    assert a > 1
+    del x
+    if a > 1:
+        x = 2
+    a = b
+    if a > 1:
+        print(x)  # E: `x` may be uninitialized
+
+def deleted_on_one_path(a: bool, b: bool, c: bool):
+    if a:
+        x = 1
+    assert a
+    if b:
+        del x
+        a = c
+    if a:
+        print(x)  # E: `x` may be uninitialized
+"#,
+);
+
+testcase!(
     test_guarded_initialization_loop_boundaries,
     r#"
 def before_loop(a: bool, items: list[int]):
