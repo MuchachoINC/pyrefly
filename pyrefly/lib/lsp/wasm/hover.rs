@@ -1367,8 +1367,7 @@ fn callee_at_position(
     // Class specialization names a constructor; ordinary indexing names a receiver.
     while let Expr::Subscript(subscript) = name {
         if !transaction
-            .get_answers(handle)?
-            .get_type_trace(subscript.value.range())
+            .get_type_trace(handle, subscript.value.range())
             .is_some_and(is_constructor_call)
         {
             break;
@@ -1400,8 +1399,7 @@ fn resolve_hovered_type(
     // Receivers and other argument expressions retain their own types.
     if let Some((callee_range, call_arguments_range, true)) = callee {
         let is_constructor = transaction
-            .get_answers(handle)
-            .and_then(|ans| ans.get_type_trace(callee_range))
+            .get_type_trace(handle, callee_range)
             .is_some_and(is_constructor_call);
         if is_constructor && let Some(new_type) = override_constructor_return_type(type_.clone()) {
             type_ = new_type;
@@ -1524,9 +1522,7 @@ fn class_docstring_for_constructor(
     callee_range: TextRange,
     position: TextSize,
 ) -> Option<Docstring> {
-    let callee_type = transaction
-        .get_answers(handle)?
-        .get_type_trace(callee_range)?;
+    let callee_type = transaction.get_type_trace(handle, callee_range)?;
     if !is_constructor_call(callee_type.clone()) {
         return None;
     }
@@ -1652,8 +1648,7 @@ fn resolve_property_accessors(
     else {
         return None;
     };
-    let answers = transaction.get_answers(handle)?;
-    let base_type = answers.get_type_trace(*base_range)?;
+    let base_type = transaction.get_type_trace(handle, *base_range)?;
     transaction.ad_hoc_solve(handle, "property_accessors", |solver| {
         let getter_type = solver.property_getter_type_for_assignment(
             base_type,
@@ -1859,9 +1854,7 @@ pub(crate) fn get_hover_with_verbosity(
             // Go-to-definition can point to a declaration even when the callee has an implementation.
             overload_definitions.as_ref()?;
             let (callee_range, _, _) = callee?;
-            let callee_type = transaction
-                .get_answers(handle)?
-                .get_type_trace(callee_range)?;
+            let callee_type = transaction.get_type_trace(handle, callee_range)?;
             let metadata = callee_type.toplevel_func_metadata()?;
             if metadata.flags.is_overload {
                 return None;

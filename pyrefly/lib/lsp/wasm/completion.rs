@@ -1558,9 +1558,7 @@ impl Transaction<'_> {
                     .and_then(|nodes| self.expected_match_value_type(handle, nodes))
                     .or_else(|| self.get_expected_type_at(handle, position));
                 allow_function_call_parens = true;
-                if let Some(answers) = self.get_answers(handle)
-                    && let Some(base_type) = answers.get_type_trace(base_range)
-                {
+                if let Some(base_type) = self.get_type_trace(handle, base_range) {
                     // Polars resolves `col.name` against the enclosing DataFrame operation.
                     if let Type::ClassType(cls) = &base_type
                         && is_polars_col(cls.class_object())

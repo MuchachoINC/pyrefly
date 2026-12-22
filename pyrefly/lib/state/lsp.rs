@@ -1117,12 +1117,10 @@ impl<'a> Transaction<'a> {
         self.get_type_for_surface(handle, key)
     }
 
-    fn get_type_trace_for_surface(&self, handle: &Handle, range: TextRange) -> Option<Type> {
-        self.get_answers(handle)?.get_type_trace(range)
-    }
-
+    /// The type that the solver recorded for the expression at `range`. An IDE feature that has a
+    /// `Transaction` reads expression types through this method rather than from `Answers`.
     pub(crate) fn get_type_trace(&self, handle: &Handle, range: TextRange) -> Option<Type> {
-        self.get_type_trace_for_surface(handle, range)
+        self.get_answers(handle)?.get_type_trace(range)
     }
 
     /// The type recorded at `range`, or, when `range` is an attribute that is only
@@ -1130,7 +1128,7 @@ impl<'a> Transaction<'a> {
     /// a target, so the solver records no type for it, but the annotation says what
     /// a write there would have to produce.
     fn get_type_trace_or_declaration(&self, handle: &Handle, range: TextRange) -> Option<Type> {
-        if let Some(ty) = self.get_type_trace_for_surface(handle, range) {
+        if let Some(ty) = self.get_type_trace(handle, range) {
             return Some(ty);
         }
         let ast = self.get_ast(handle)?;
@@ -1267,7 +1265,7 @@ impl<'a> Transaction<'a> {
 
         for range in ranges {
             if prefer_result_type {
-                if let Some(ty) = self.get_type_trace_for_surface(handle, range) {
+                if let Some(ty) = self.get_type_trace(handle, range) {
                     return Some(ty);
                 }
                 if let Some(callable) = self.get_chosen_overload_trace_for_surface(handle, range) {
@@ -1277,7 +1275,7 @@ impl<'a> Transaction<'a> {
                 if let Some(callable) = self.get_chosen_overload_trace_for_surface(handle, range) {
                     return Some(callable);
                 }
-                if let Some(ty) = self.get_type_trace_for_surface(handle, range) {
+                if let Some(ty) = self.get_type_trace(handle, range) {
                     return Some(ty);
                 }
             }
@@ -1315,7 +1313,7 @@ impl<'a> Transaction<'a> {
             // The subject must be looked up by its whole range: a position inside it
             // resolves the leading token, which is the base (`obj` in `match obj.attr:`)
             // rather than the subject expression.
-            self.get_type_trace_for_surface(handle, subject_range)
+            self.get_type_trace(handle, subject_range)
         }
     }
 
@@ -3038,11 +3036,10 @@ impl<'a> Transaction<'a> {
         // Look up the type of an expression, distinguishing "no answers"
         // from "answers available but no type trace for this range."
         let type_at = |range: TextRange| -> Result<Type, EmptyResponseReason> {
-            let answers = self
-                .get_answers(handle)
-                .ok_or(EmptyResponseReason::AnswersNotFound)?;
-            answers
-                .get_type_trace(range)
+            if self.get_answers(handle).is_none() {
+                return Err(EmptyResponseReason::AnswersNotFound);
+            }
+            self.get_type_trace(handle, range)
                 .ok_or(EmptyResponseReason::TypeTraceNotFound)
         };
 
@@ -3285,11 +3282,11 @@ impl<'a> Transaction<'a> {
         name: &Name,
         preference: FindPreference,
     ) -> Result<Vec1<FindDefinitionItemWithDocstring>, EmptyResponseReason> {
-        let answers = self
-            .get_answers(handle)
-            .ok_or(EmptyResponseReason::AnswersNotFound)?;
-        let base_type = answers
-            .get_type_trace(base_range)
+        if self.get_answers(handle).is_none() {
+            return Err(EmptyResponseReason::AnswersNotFound);
+        }
+        let base_type = self
+            .get_type_trace(handle, base_range)
             .ok_or(EmptyResponseReason::TypeTraceNotFound)?;
         if let Ok(defs) = self.find_attribute_definition_for_base_type(
             handle,
@@ -3303,7 +3300,6 @@ impl<'a> Transaction<'a> {
             handle,
             name.as_str(),
             preference,
-            &answers,
             base_type,
             base_range,
         ) {
@@ -5858,9 +5854,7 @@ impl<'a> Transaction<'a> {
         self.ad_hoc_solve(handle, "attribute_references", |solver| {
             let mut references = Vec::new();
             for (attribute, receiver_range) in attributes {
-                if let Some(answers) = self.get_answers(handle)
-                    && let Some(base_type) = answers.get_type_trace(*receiver_range)
-                {
+                if let Some(base_type) = self.get_type_trace(handle, *receiver_range) {
                     for (
                         AttrInfo {
                             name,

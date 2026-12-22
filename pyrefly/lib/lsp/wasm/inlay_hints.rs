@@ -518,7 +518,7 @@ impl<'a> Transaction<'a> {
                             .map(|c| Type::Callable(Box::new(c.callable.clone())))
                     } else {
                         // Otherwise, try to get the type of the callee directly
-                        answers.get_type_trace(call.func.range())
+                        self.get_type_trace(handle, call.func.range())
                     };
 
                     if let Some(params) = callee_type
