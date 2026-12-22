@@ -475,3 +475,15 @@ class C:
     def later(v: str) -> int: ...
 "#,
 );
+
+// The escape sequence shifts the range of the string in the string, to one that splits the `é`.
+testcase!(
+    test_string_nested_in_annotation_with_escape_sequence,
+    r#"
+from typing import assert_type
+class Aé[T]: ...
+class b: ...
+def f(x: "\x41é['b']", y: "\x41é['c']"):  # E: Could not find name `c`
+    assert_type(x, Aé[b])
+"#,
+);

@@ -6,6 +6,7 @@
  */
 
 use std::iter;
+use std::ops::Range;
 use std::slice;
 
 use pyrefly_util::visit::Visit;
@@ -55,7 +56,6 @@ use ruff_python_parser::Parsed;
 use ruff_python_parser::UnsupportedSyntaxError;
 use ruff_python_parser::parse_expression_range;
 use ruff_python_parser::parse_unchecked;
-use ruff_python_parser::typing::AnnotationKind;
 use ruff_python_parser::typing::parse_type_annotation;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
@@ -196,26 +196,24 @@ impl Ast {
 
     /// Whether the names that `parse_type_literal` finds in `x` have the ranges that they have in
     /// `source`. Escape sequences and implicitly concatenated parts shift the ranges of the names
-    /// parsed from a string.
+    /// parsed from a string. A string nested in one with shifted ranges has a shifted range itself,
+    /// which may not be a valid range of `source`.
     pub fn is_exact_type_literal(x: &ExprStringLiteral, source: &str) -> bool {
-        x.as_single_part_string()
-            .is_some_and(|part| &source[part.content_range()] == part.as_str())
+        x.as_single_part_string().is_some_and(|part| {
+            source.get(Range::<usize>::from(part.content_range())) == Some(part.as_str())
+        })
     }
 
     pub fn parse_type_literal(x: &ExprStringLiteral, source: &str) -> anyhow::Result<Expr> {
-        let parsed = parse_type_annotation(x, source)?;
-        match parsed.kind() {
-            AnnotationKind::Simple => Ok(parsed.expression().clone()),
-            AnnotationKind::Complex => {
-                // Complex strings have no exact decoded-to-source range mapping, but
-                // binding keys still require distinct, module-relative ranges.
-                let value = x.value.to_str();
-                Ast::parse_expr(
-                    value,
-                    x.start() + x.value.first_literal_flags().opener_len(),
-                )
-            }
+        if Ast::is_exact_type_literal(x, source) {
+            return Ok(parse_type_annotation(x, source)?.expression().clone());
         }
+        // Such strings have no exact decoded-to-source range mapping, but binding keys still
+        // require distinct, module-relative ranges.
+        Ast::parse_expr(
+            x.value.to_str(),
+            x.start() + x.value.first_literal_flags().opener_len(),
+        )
     }
 
     pub fn unpack_slice(x: &Expr) -> &[Expr] {
@@ -912,6 +910,26 @@ mod tests {
         };
         let start = TextSize::new(source.find("Literal").unwrap() as u32);
         assert_eq!(attribute.attr.range, TextRange::at(start, TextSize::new(7)));
+    }
+
+    #[test]
+    fn nested_type_literal_with_invalid_range() {
+        // The nested string is at 2..5 of the decoded text, but its contents are not there in either
+        // source: the range splits `é` in the first, and is past the end of the second.
+        let Expr::Subscript(subscript) = Ast::parse_expr("A['b']", TextSize::new(0)).unwrap()
+        else {
+            panic!("expected a subscript");
+        };
+        let Expr::StringLiteral(nested) = subscript.slice.as_ref() else {
+            panic!("expected a nested string");
+        };
+        for source in ["aaéa", "a"] {
+            assert!(!Ast::is_exact_type_literal(nested, source));
+            let Expr::Name(name) = Ast::parse_type_literal(nested, source).unwrap() else {
+                panic!("expected a name");
+            };
+            assert_eq!(name.id.as_str(), "b");
+        }
     }
 
     #[test]
