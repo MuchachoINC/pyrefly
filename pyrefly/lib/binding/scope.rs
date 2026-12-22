@@ -1781,6 +1781,32 @@ struct ImportUsage {
     /// Skip reporting this import as unused. This is true for star imports
     /// and __future__ imports, which have side effects even if not explicitly used.
     skip_unused_check: bool,
+    /// What an `import` statement binds the name to, and the import's binding, which other imports
+    /// do not have.
+    module: Option<(ModuleImport, Idx<Key>)>,
+}
+
+/// The module that an `import` statement binds a name to, whether it binds it with `as`, and the
+/// innermost suite of an `if` on the environment that it is in (see
+/// `BindingsBuilder::environment_suite`). Two imports of a module are the same import when all
+/// three are the same: an import in a `TYPE_CHECKING` suite does not replace one outside it at
+/// runtime, though the binder takes the suite as running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModuleImport {
+    pub(crate) module: ModuleName,
+    pub(crate) alias: bool,
+    pub(crate) environment_suite: Option<TextRange>,
+}
+
+/// An `import` statement whose name the same import bound again before anything read it, as
+/// `import os` after `import os` does. Whether it is unused depends on whether a read reaches it
+/// anyway, which the module's use-def walk decides (see `Bindings::unused_shadowed_imports`).
+#[derive(Clone, Debug)]
+pub(crate) struct ShadowedImport {
+    pub(crate) name: Name,
+    pub(crate) range: TextRange,
+    /// The import's binding.
+    pub(crate) key: Idx<Key>,
 }
 
 #[derive(Clone, Debug)]
@@ -3133,6 +3159,9 @@ pub(crate) struct Scopes {
     overlay_imports: SmallMap<Name, Idx<Key>>,
     /// Only module-level imports are checked for unused imports.
     imports: SmallMap<Name, ImportUsage>,
+    /// The module-level imports that the same import replaced in `imports` before anything read
+    /// them.
+    shadowed_imports: Vec<ShadowedImport>,
     /// The number of `try` statements with raise points open in any scope, so that code outside
     /// them skips looking for one.
     open_raise_regions: usize,
@@ -3161,6 +3190,7 @@ impl Scopes {
             written_facets: Vec::new(),
             overlay_imports: SmallMap::new(),
             imports: SmallMap::new(),
+            shadowed_imports: Vec::new(),
             open_raise_regions: 0,
             scope_rows,
         }
@@ -5649,15 +5679,27 @@ impl Scopes {
     }
 
     pub(crate) fn register_import(&mut self, name: &Identifier) {
-        self.register_import_internal(name, false);
+        self.register_import_internal(name, false, None);
+    }
+
+    /// Registers an `import` statement's binding `key` of `name` to a module, before the binding
+    /// changes the name's value; `reexport` exempts it from the unused check.
+    pub(crate) fn register_module_import(
+        &mut self,
+        name: &Identifier,
+        module: ModuleImport,
+        key: Idx<Key>,
+        reexport: bool,
+    ) {
+        self.register_import_internal(name, reexport, Some((module, key)));
     }
 
     pub(crate) fn register_import_with_star(&mut self, name: &Identifier) {
-        self.register_import_internal(name, true);
+        self.register_import_internal(name, true, None);
     }
 
     pub(crate) fn register_future_import(&mut self, name: &Identifier) {
-        self.register_import_internal(name, true);
+        self.register_import_internal(name, true, None);
     }
 
     pub(crate) fn set_has_future_annotations(&mut self) {
@@ -5684,20 +5726,49 @@ impl Scopes {
     /// explicit re-export and should not be flagged as unused.
     /// See: https://typing.python.org/en/latest/spec/distributing.html#import-conventions
     pub(crate) fn register_reexport_import(&mut self, name: &Identifier) {
-        self.register_import_internal(name, true);
+        self.register_import_internal(name, true, None);
     }
 
-    fn register_import_internal(&mut self, name: &Identifier, skip_unused_check: bool) {
+    fn register_import_internal(
+        &mut self,
+        name: &Identifier,
+        skip_unused_check: bool,
+        module: Option<(ModuleImport, Idx<Key>)>,
+    ) {
         if matches!(self.current().kind, ScopeKind::Module) {
-            self.imports.insert(
+            let replaced = self.imports.insert(
                 name.id.clone(),
                 ImportUsage {
                     range: name.range,
                     used: false,
                     skip_unused_check,
+                    module,
                 },
             );
+            // The caller registers an import before it binds the name, so the name's value here is
+            // the one the import replaces. The same import replaces an earlier one only when that
+            // is the value, as after `import os` and `import os`, and not on a path that skips it,
+            // as on the other branch of an `if`.
+            if let Some(replaced) = replaced
+                && let Some((import, _)) = module
+                && let Some((replaced_import, replaced_key)) = replaced.module
+                && replaced_import == import
+                && !replaced.used
+                && !replaced.skip_unused_check
+                && self.current_flow_idx(&name.id) == Some(FlowIdx::Key(replaced_key))
+            {
+                self.shadowed_imports.push(ShadowedImport {
+                    name: name.id.clone(),
+                    range: replaced.range,
+                    key: replaced_key,
+                });
+            }
         }
+    }
+
+    /// The module's imports that the same import replaced before anything read them.
+    pub(crate) fn take_shadowed_imports(&mut self) -> Vec<ShadowedImport> {
+        mem::take(&mut self.shadowed_imports)
     }
 
     /// The ranges of the names that the module's used imports bind.

@@ -263,3 +263,45 @@ foo
         "{report}"
     );
 }
+
+// `import foo` again after `import foo` adds nothing to the module, so a read of `foo` after both
+// declares it at the second import, which the read reaches alone.
+#[test]
+fn goto_declaration_module_imported_again() {
+    let code: &str = r#"
+import foo
+import foo
+foo
+# ^
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("main", code), ("foo", "x = 1\n")],
+        get_declaration_report,
+    );
+    assert!(
+        report.contains("Declaration Result:\n3 | import foo\n"),
+        "{report}"
+    );
+}
+
+// The import of `foo` in a `TYPE_CHECKING` suite does not replace the one before it, which is the
+// one in use at runtime, so go-to-declaration goes to that one.
+#[test]
+fn goto_declaration_module_imported_again_for_type_checking() {
+    let code: &str = r#"
+from typing import TYPE_CHECKING
+import foo
+if TYPE_CHECKING:
+    import foo
+foo
+# ^
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("main", code), ("foo", "x = 1\n")],
+        get_declaration_report,
+    );
+    assert!(
+        report.contains("Declaration Result:\n3 | import foo\n"),
+        "{report}"
+    );
+}

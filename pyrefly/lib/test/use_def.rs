@@ -1398,7 +1398,7 @@ print(x)
 
 // `import a as t` after `import a` binds `t` to the module, which has the submodules that the
 // imports of `a` loaded. A plain `import a` loads none, so only the imports of submodules reach `t`,
-// through a plain import too, while an import of the same name reaches a read of it.
+// through a plain import too.
 #[test]
 fn test_import_under_another_name() {
     assert_use_def(
@@ -1413,15 +1413,11 @@ import d.e
 import d
 import d as y
 y.e
-import os
-import os
-os.getcwd()
 "#,
         r#"
 4:1 t: import 3:13
 7:1 x: import 5:8, import 6:13
 11:1 y: import 8:8, import 10:13
-14:1 os: import 12:8, import 13:8
 "#,
     );
 }
@@ -1456,6 +1452,68 @@ import 2:26 TypeVar: 10:9
 12:5 x: 6:16, 13:9
 14:7 Foo: 9:9, 9:22, 10:29, 11:14
 no definition bar: 15:7
+"#,
+    );
+}
+
+// An import of a module that an earlier import already bound the name to adds nothing, so a read
+// after it reaches it alone, not the earlier import: for `import os`, `import a.b` and `import e as
+// x` twice, and past several of them to an import of another module, whose submodule the read sees.
+// The earlier import still reaches a read on a path that skips the later one, as after an `if`, and
+// a function's read, which sees every definition of the name.
+#[test]
+fn test_import_of_the_same_module_again() {
+    assert_use_def(
+        r#"
+import os
+import os
+os.getcwd()
+import a.b
+import a.b
+a.b
+import c.d
+import c
+import c
+c.d
+import e as x
+import e as x
+x
+import f
+if bool():
+    import f
+f
+import g
+def h():
+    return g
+import g
+"#,
+        r#"
+4:1 os: import 3:8
+7:1 a: import 6:8
+11:1 c: import 8:8, import 10:8
+14:1 x: import 13:13
+18:1 f: import 15:8, import 17:12
+21:12 g: import 19:8, import 22:8
+"#,
+    );
+}
+
+// An import in a `TYPE_CHECKING` suite does not pass by the same import outside it, which is the
+// one in use at runtime, though the binder takes the suite as running: a read after both reaches
+// both.
+#[test]
+fn test_import_of_the_same_module_again_for_type_checking() {
+    assert_use_def(
+        r#"
+from typing import TYPE_CHECKING
+import os
+if TYPE_CHECKING:
+    import os
+os.getcwd()
+"#,
+        r#"
+4:4 TYPE_CHECKING: import 2:20
+6:1 os: import 3:8, import 5:12
 "#,
     );
 }

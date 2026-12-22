@@ -50,6 +50,8 @@ use crate::binding::binding::ReadInitialization;
 use crate::binding::bindings::Bindings;
 use crate::binding::bindings::InitializationStatus;
 use crate::binding::narrow::identifier_and_chain_prefix_for_expr;
+use crate::binding::scope::ShadowedImport;
+use crate::binding::scope::UnusedImport;
 use crate::error::collector::ErrorCollector;
 use crate::error::style::ErrorStyle;
 use crate::export::exports::ExportLocation;
@@ -431,6 +433,44 @@ impl Bindings {
     }
 }
 
+impl Bindings {
+    /// The imports among `shadowed`, each replaced by the same import before anything read it, that
+    /// no read of the module reaches either: a read after the later import reaches it alone (see
+    /// `BindingsBuilder::past_same_imports`), but a read can still reach the earlier one, as a
+    /// function's read of a module name reaches every definition of it.
+    pub(crate) fn unused_shadowed_imports(&self, shadowed: &[ShadowedImport]) -> Vec<UnusedImport> {
+        if shadowed.is_empty() {
+            return Vec::new();
+        }
+        let mut reached = vec![false; shadowed.len()];
+        let mut walk = self.use_def();
+        for (_, entry) in self.reads() {
+            let _ = walk.walk(entry.target, |end| {
+                let end_key = self.idx_to_key(end);
+                for (import, reached) in shadowed.iter().zip(&mut reached) {
+                    // An import of a submodule also adds it to the module's other names, as module
+                    // aliases at the import (see `Key::ModuleAlias`), which keep the import used.
+                    *reached |= import.key == end
+                        || matches!(end_key, Key::ModuleAlias(alias) if alias.1 == import.range);
+                }
+                ControlFlow::Continue(())
+            });
+            if reached.iter().all(|reached| *reached) {
+                break;
+            }
+        }
+        shadowed
+            .iter()
+            .zip(reached)
+            .filter(|(_, reached)| !reached)
+            .map(|(import, _)| UnusedImport {
+                name: import.name.clone(),
+                range: import.range,
+            })
+            .collect()
+    }
+}
+
 /// The inverse of `UseDefWalk::reaching_definitions` over every name read of a module: for each key
 /// of the module, the reads that it reaches, in source order. A key that ends no walk reaches none.
 /// Use-def chains go from a read to the definitions that reach it, as `UseDefWalk` walks them, and
@@ -521,7 +561,10 @@ impl<'a> UseDefWalk<'a> {
     /// An import whose module has the submodules that an earlier import of it gives it, as
     /// `import a.b` after `import a` does, is a definition, and the walk also passes it to the
     /// earlier import. An import under another name, as `import a as c` after imports of `a`, passes
-    /// only to those earlier imports that load a submodule.
+    /// only to those earlier imports that load a submodule. The binder links an import past an
+    /// earlier import of the same module, which adds nothing (see
+    /// `BindingsBuilder::past_same_imports`): after `import os` and `import os`, a read after them
+    /// reaches the second alone.
     ///
     /// Any other key ends the walk: a definition (a `del` of the name included), or, for a name
     /// with no definition (one found nowhere, or read in unreachable code), the value computed in

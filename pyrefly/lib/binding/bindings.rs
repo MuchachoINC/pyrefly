@@ -1595,6 +1595,7 @@ impl Bindings {
         builder.mark_submodule_imports_used();
         let unused_imports = builder.scopes.take_unused_imports();
         builder.record_unused_imports(unused_imports);
+        let shadowed_imports = builder.scopes.take_shadowed_imports();
         let labels = builder.scopes.take_labels().into_boxed_slice();
         let written_facets = builder.scopes.take_written_facets().into_boxed_slice();
         let scope_rows = builder.scopes.take_scope_rows();
@@ -1667,10 +1668,13 @@ impl Bindings {
                 Some(Class::new(module_key, class, known));
         }
         builder.metadata.finish();
+        // The errors are finished below, after the use-def walk finds the unused imports among the
+        // shadowed ones.
+        let errors = builder.errors;
         let mut bindings = Self {
             module_info,
             parse_errors,
-            binding_errors: builder.errors.finish(),
+            binding_errors: ModuleDiagnostics::default(),
             sys_info: builder.sys_info,
             table: builder.table,
             reads: builder.reads,
@@ -1733,8 +1737,25 @@ impl Bindings {
                     .collect()
             })
             .collect();
+        let unused_shadowed_imports = bindings.unused_shadowed_imports(&shadowed_imports);
+        for import in &unused_shadowed_imports {
+            report_unused_import(&errors, import);
+        }
+        bindings.unused_imports.extend(unused_shadowed_imports);
+        bindings.binding_errors = errors.finish();
         bindings
     }
+}
+
+/// Reports `import` as possibly unused.
+fn report_unused_import(errors: &ErrorCollector, import: &UnusedImport) {
+    errors
+        .error_builder(
+            import.range,
+            ErrorKind::UnusedImport,
+            format!("Import `{}` may be unused", import.name),
+        )
+        .emit();
 }
 
 impl BindingTable {
@@ -1987,11 +2008,7 @@ impl<'a> BindingsBuilder<'a> {
 
     fn record_unused_imports(&mut self, unused: Vec<UnusedImport>) {
         for import in &unused {
-            self.error(
-                import.range,
-                ErrorKind::UnusedImport,
-                format!("Import `{}` may be unused", import.name),
-            );
+            report_unused_import(&self.errors, import);
         }
         self.unused_imports.extend(unused);
     }
@@ -2023,6 +2040,29 @@ impl<'a> BindingsBuilder<'a> {
     /// Marks as used the imports whose submodules a used import of their module under another name
     /// has: after `import a.b` and `import a as c`, a use of `c` uses `import a.b` too, which `c.b`
     /// needs.
+    /// Where `link`, the link of an import of `module` to the value of the name before it, leads
+    /// past the imports of the same module in the same suite of an `if` on the environment (see
+    /// `environment_suite`). Such an import adds nothing to the module that the later one binds the
+    /// name to: after `import os` and `import os`, a read of `os` does not need the first import,
+    /// and after `import a.b`, `import a` and `import a`, a read of `a` needs the last import and
+    /// `import a.b`, whose submodule it has. An import in a `TYPE_CHECKING` suite does not pass by
+    /// one outside it, which is the one in use at runtime, though the binder takes the suite as
+    /// running.
+    pub(crate) fn past_same_imports(
+        &self,
+        module: ModuleName,
+        mut link: Option<Idx<Key>>,
+    ) -> Option<Idx<Key>> {
+        while let Some(earlier) = link
+            && let Some(Binding::Module(earlier_module)) = self.idx_to_binding(earlier)
+            && earlier_module.0 == module
+            && self.environment_definitions.get(&earlier) == self.environment_suite.as_ref()
+        {
+            link = earlier_module.2;
+        }
+        link
+    }
+
     fn mark_submodule_imports_used(&mut self) {
         let mut submodules = Vec::new();
         for range in self.scopes.used_module_imports() {

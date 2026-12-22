@@ -126,6 +126,7 @@ use crate::binding::raises::raise_flags;
 use crate::binding::scope::FinallyWrites;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::LoopExit;
+use crate::binding::scope::ModuleImport;
 use crate::binding::scope::Scope;
 use crate::binding::scope::SelfAttrAssignTarget;
 use crate::binding::scope::TerminationKind;
@@ -2980,13 +2981,6 @@ impl<'a> BindingsBuilder<'a> {
 
                     match x.asname {
                         Some(asname) => {
-                            // `import X as X` is an explicit re-export per Python typing spec.
-                            // Don't flag it as unused.
-                            if asname.id == x.name.id {
-                                self.scopes.register_reexport_import(&asname);
-                            } else {
-                                self.scopes.register_import(&asname);
-                            }
                             // `import foo as f` also sees the submodules already imported
                             // through the name `foo`. A dotted `import foo.bar as fb` binds
                             // `foo.bar` itself, so it has nothing to inherit.
@@ -2997,16 +2991,28 @@ impl<'a> BindingsBuilder<'a> {
                                     .existing_module_import_at(&m.first_component())
                                     .map(|idx| self.flow_idx_key(&m.first_component(), idx))
                             };
-                            self.bind_definition(
-                                &asname,
+                            let key = self.insert_binding(
+                                Key::Definition(ShortIdentifier::new(&asname)),
                                 Binding::Module(Box::new((
                                     m,
                                     m.components().into_boxed_slice(),
                                     module_key,
                                     diagnostic,
                                 ))),
-                                FlowStyle::ImportAs(m),
                             );
+                            // `import X as X` is an explicit re-export per Python typing spec.
+                            // Don't flag it as unused.
+                            self.scopes.register_module_import(
+                                &asname,
+                                ModuleImport {
+                                    module: m,
+                                    alias: true,
+                                    environment_suite: self.environment_suite,
+                                },
+                                key,
+                                asname.id == x.name.id,
+                            );
+                            self.bind_name(&asname.id, key, FlowStyle::ImportAs(m));
                         }
                         None => {
                             let first = m.first_component();
@@ -3016,12 +3022,13 @@ impl<'a> BindingsBuilder<'a> {
                             if m.as_str().contains('.') {
                                 for (alias, alias_key) in self.scopes.module_aliases_at(root) {
                                     let alias_key = self.flow_idx_key(&alias, alias_key);
+                                    let link = self.past_same_imports(m, Some(alias_key));
                                     let key = self.insert_binding(
                                         Key::ModuleAlias(Box::new((alias.clone(), x.name.range))),
                                         Binding::Module(Box::new((
                                             m,
                                             Box::new([first.clone()]),
-                                            Some(alias_key),
+                                            link,
                                             None,
                                         ))),
                                     );
@@ -3032,6 +3039,7 @@ impl<'a> BindingsBuilder<'a> {
                                 .scopes
                                 .existing_module_import_at(&first)
                                 .map(|idx| self.flow_idx_key(&first, idx));
+                            let module_key = self.past_same_imports(m, module_key);
                             let key = self.insert_binding(
                                 Key::Import(Box::new((first.clone(), x.name.range))),
                                 Binding::Module(Box::new((
@@ -3043,11 +3051,20 @@ impl<'a> BindingsBuilder<'a> {
                             );
                             // Register the import using the first component (e.g., "os" from "os.path")
                             // since that's the name that gets bound and used in code
-                            self.scopes.register_import(&Identifier {
-                                node_index: x.name.node_index.clone(),
-                                id: first.clone(),
-                                range: x.name.range,
-                            });
+                            self.scopes.register_module_import(
+                                &Identifier {
+                                    node_index: x.name.node_index.clone(),
+                                    id: first.clone(),
+                                    range: x.name.range,
+                                },
+                                ModuleImport {
+                                    module: m,
+                                    alias: false,
+                                    environment_suite: self.environment_suite,
+                                },
+                                key,
+                                false,
+                            );
                             self.bind_name(&first, key, FlowStyle::MergeableImport(m));
                         }
                     }
