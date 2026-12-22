@@ -52,7 +52,6 @@ use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::AnyStyle;
 use pyrefly_types::types::Type;
-use pyrefly_util::gas::Gas;
 use pyrefly_util::lock::Mutex;
 use pyrefly_util::prelude::SliceExt;
 use pyrefly_util::prelude::VecExt;
@@ -83,6 +82,7 @@ use serde::Deserialize;
 use starlark_map::Hashed;
 use starlark_map::ordered_set::OrderedSet;
 use starlark_map::small_map::SmallMap;
+use starlark_map::small_set::SmallSet;
 use thiserror::Error;
 use vec1::Vec1;
 use vec1::vec1;
@@ -374,7 +374,6 @@ impl From<TypeCheckingMode> for pyrefly_config::resolve_unconfigured::Unconfigur
     }
 }
 
-const RESOLVE_EXPORT_INITIAL_GAS: Gas = Gas::new(100);
 pub(crate) const MIN_CHARACTERS_TYPED_AUTOIMPORT: usize = 3;
 
 /// Determines what to do when finding definitions. Do we continue searching, or stop somewhere intermediate?
@@ -1950,9 +1949,9 @@ impl<'a> Transaction<'a> {
     ) -> Option<(Handle, Name, Export)> {
         let original_name = name.clone();
         let mut m = module_name;
-        let mut gas = RESOLVE_EXPORT_INITIAL_GAS;
+        let mut visited = SmallSet::new();
         let mut name = name;
-        while !gas.stop() {
+        while visited.insert((m, name.clone())) {
             let (hop_handle, location) = match self
                 .lookup_export_location_with_pyi_fallback(handle, m, &name, preference)
             {
@@ -2067,7 +2066,7 @@ impl<'a> Transaction<'a> {
                 }
             }
         }
-        // Running out of gas means the re-exports form a cycle. Preferring source files can
+        // Reaching a name again means the re-exports form a cycle. Preferring source files can
         // create a cycle that the type checker never sees: `os.py` re-exports `getcwd` from
         // `posix`, which has only a stub, and `posix.pyi` re-exports it from `os`. Preferring
         // stubs resolves imports the way the type checker does, which avoids such cycles.
