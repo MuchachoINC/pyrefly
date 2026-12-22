@@ -281,9 +281,10 @@ impl<'a> BindingsBuilder<'a> {
         let pydantic_before_validator_fields = self.extract_field_validator_fields(&body);
         let mut attrs_decorators = AttrsDecoratorMethods::default();
         collect_attrs_decorator_methods(&body, &mut attrs_decorators);
-        // This uses the full statement range; see `ShapeDeclarations::enclosing_class`.
-        self.shape_declarations
-            .push_class(x.range, class_indices.class_idx);
+        // The class's row covers its whole statement, so shape declarations resolve in its
+        // decorators and bases (see `ShapeDeclarations::enclosing`).
+        self.scopes
+            .reserve_class_row(x.range, class_indices.class_idx);
         self.record_shape_declaration(
             &x.decorator_list,
             &x.name,
@@ -306,7 +307,7 @@ impl<'a> BindingsBuilder<'a> {
         // annotation scope, where the type parameters are bound.
         let is_generic = x.type_params.is_some();
         if is_generic {
-            self.scopes.push(Scope::annotation(x.range));
+            self.scopes.push_annotation(x.range, true);
         }
 
         if let Some(tp) = x.type_params.as_mut() {
@@ -459,7 +460,7 @@ impl<'a> BindingsBuilder<'a> {
         // the state here, since it stores its names in a namespace of its own.
         self.scopes.raise_point(Op::MetaclassCall);
         if !is_generic {
-            self.scopes.push(Scope::annotation(x.range));
+            self.scopes.push_annotation(x.range, false);
         }
         self.insert_binding_idx(
             class_indices.base_type_idx,

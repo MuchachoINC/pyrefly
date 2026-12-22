@@ -121,6 +121,9 @@ use crate::binding::scope::flow::PathFacts;
 use crate::binding::scope::flow::RaiseKind;
 use crate::binding::scope::flow::RaisePoint;
 use crate::binding::scope::flow::ScopeFlow;
+use crate::binding::scope_table::ScopeId;
+use crate::binding::scope_table::ScopeRows;
+use crate::binding::scope_table::ScopeTableKind;
 use crate::binding::stmt::LoopNames;
 use crate::export::definitions::Definition;
 use crate::export::definitions::DefinitionSites;
@@ -2894,6 +2897,26 @@ impl Scope {
         Self::new(range, FlowBarrier::AllowFlowChecked, ScopeKind::Module)
     }
 
+    /// The kind of this scope's row in the scope table.
+    fn table_kind(&self) -> ScopeTableKind {
+        match &self.kind {
+            ScopeKind::Annotation => ScopeTableKind::Annotation,
+            ScopeKind::Class(_) => ScopeTableKind::Class,
+            ScopeKind::Comprehension => ScopeTableKind::Comprehension,
+            // A lambda is the only function scope that lets flow information in (see
+            // `Scope::lambda`).
+            ScopeKind::Function(_)
+                if matches!(self.flow_barrier, FlowBarrier::AllowFlowUnchecked) =>
+            {
+                ScopeTableKind::Lambda
+            }
+            ScopeKind::Function(_) => ScopeTableKind::Function,
+            ScopeKind::Method(_) => ScopeTableKind::Method,
+            ScopeKind::Module => ScopeTableKind::Module,
+            ScopeKind::TypeAlias => ScopeTableKind::TypeAlias,
+        }
+    }
+
     /// The flow keys of this function's parameters that are currently narrowed.
     fn narrowed_parameters(&self) -> Box<[Idx<Key>]> {
         let parameters = match &self.kind {
@@ -3105,6 +3128,9 @@ struct ScopeTreeNode {
     scope: Scope,
     /// The children of this scope are the suffix of `Scopes::pending` starting here.
     first_child: usize,
+    /// The scope's row in the scope table, or `None` for a scope the table leaves out (see
+    /// `Scopes::push_annotation`).
+    row: Option<ScopeId>,
 }
 
 /// The part of a finished scope that completion and definition queries read.
@@ -3238,15 +3264,20 @@ pub(crate) struct Scopes {
     /// The number of `try` statements with raise points open in any scope, so that code outside
     /// them skips looking for one.
     open_raise_regions: usize,
+    /// A row for every scope pushed so far; they move to the bindings when binding ends.
+    scope_rows: ScopeRows,
 }
 
 impl Scopes {
     pub(crate) fn module(range: TextRange, keep_scope_tree: bool, is_interface: bool) -> Self {
         let module_scope = Scope::module(range);
+        let mut scope_rows = ScopeRows::default();
+        let row = scope_rows.push(range, ScopeTableKind::Module, None);
         Self {
             scopes: Vec1::new(ScopeTreeNode {
                 scope: module_scope,
                 first_child: 0,
+                row: Some(row),
             }),
             pending: Vec::new(),
             keep_scope_tree,
@@ -3261,6 +3292,7 @@ impl Scopes {
             overlay_imports: SmallMap::new(),
             imports: SmallMap::new(),
             open_raise_regions: 0,
+            scope_rows,
         }
     }
 
@@ -4403,10 +4435,45 @@ impl Scopes {
     }
 
     pub(crate) fn push(&mut self, scope: Scope) {
+        let kind = scope.table_kind();
+        self.push_with_row(scope, Some(kind));
+    }
+
+    /// Push the annotation scope of the class or function statement at `range`. Only a scope
+    /// with type parameters gets a row in the scope table, since no other name is bound in it.
+    pub(crate) fn push_annotation(&mut self, range: TextRange, has_type_params: bool) {
+        self.push_with_row(
+            Scope::annotation(range),
+            has_type_params.then_some(ScopeTableKind::Annotation),
+        );
+    }
+
+    fn push_with_row(&mut self, scope: Scope, kind: Option<ScopeTableKind>) {
+        let row = kind.map(|kind| {
+            let parent = self.scopes.iter().rev().find_map(|node| node.row);
+            self.scope_rows.push(scope.range, kind, parent)
+        });
         self.scopes.push(ScopeTreeNode {
             scope,
             first_child: self.pending.len(),
+            row,
         });
+    }
+
+    /// Record the class whose statement at `range` starts here (see `ScopeRows::reserve_class`).
+    pub(crate) fn reserve_class_row(&mut self, range: TextRange, class: Idx<KeyClass>) {
+        self.scope_rows.reserve_class(range, class);
+    }
+
+    /// The innermost class whose statement contains `range`, among the classes whose statements
+    /// have started.
+    pub(crate) fn enclosing_class_statement(&self, range: TextRange) -> Option<Idx<KeyClass>> {
+        self.scope_rows.enclosing_class_statement(range)
+    }
+
+    /// The rows of every scope pushed so far, which belong to the bindings when binding ends.
+    pub(crate) fn take_scope_rows(&mut self) -> ScopeRows {
+        mem::take(&mut self.scope_rows)
     }
 
     fn pop_node(&mut self) -> ScopeTreeNode {
@@ -4419,7 +4486,9 @@ impl Scopes {
     }
 
     pub(crate) fn pop(&mut self) {
-        let ScopeTreeNode { scope, first_child } = self.pop_node();
+        let ScopeTreeNode {
+            scope, first_child, ..
+        } = self.pop_node();
         if self.keep_scope_tree {
             // An annotation scope often just wraps a function or class. Leave its
             // children in place when removing the wrapper cannot change visibility.
@@ -4508,7 +4577,9 @@ impl Scopes {
         Vec<UnusedParameter>,
         Vec<UnusedVariable>,
     ) {
-        let ScopeTreeNode { scope, first_child } = self.pop_node();
+        let ScopeTreeNode {
+            scope, first_child, ..
+        } = self.pop_node();
         if self.keep_scope_tree {
             let children = self.pending.split_off(first_child);
             self.pending.push(ScopeTrace::new(
@@ -6371,6 +6442,7 @@ impl Scopes {
         let ScopeTreeNode {
             scope: mut class_body,
             first_child,
+            ..
         } = self.pop_node();
         let mut class_scope = {
             if let ScopeKind::Class(class_scope) = class_body.kind {

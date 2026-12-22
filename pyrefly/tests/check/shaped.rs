@@ -1204,3 +1204,50 @@ def check(seed: int, cb: Callback, two: Int[2], four: Int[4], five: Int[5], nine
     choose(offset, (nine,), two)
 "#,
 );
+
+// A class's bases see the shape declarations of the class itself, found by the class statement
+// that contains them while the class is being bound. A nested class without a declaration of its
+// own does not see its enclosing class's, so its shape string stays ordinary metadata.
+testcase!(
+    test_shaped_bases_of_class_nested_in_declaring_class,
+    shaped_env(),
+    r#"
+from typing import assert_type
+from shape_extensions import IntTuple, Shaped, shape_vars
+
+class Box[T]:
+    def get(self) -> T: ...
+
+@shape_vars("N")
+class Outer:
+    @shape_vars("M")
+    class Inner(Box[Shaped[tuple[int], "[M]"]]): ...
+    class Plain(Box[Shaped[tuple[int], "[N]"]]): ...
+
+def check() -> None:
+    assert_type(Outer.Inner[3]().get(), IntTuple[3])
+    assert_type(Outer.Plain().get(), tuple[int])
+"#,
+);
+
+testcase!(
+    test_shaped_bases_of_generic_and_plain_classes,
+    shaped_env(),
+    r#"
+from typing import assert_type
+from shape_extensions import IntTuple, Shaped, shape_vars
+
+class Box[T]:
+    def get(self) -> T: ...
+
+@shape_vars("N")
+class Generic[U](Box[Shaped[tuple[int], "[N]"]]):
+    def other(self) -> U: ...
+
+@shape_vars("N")
+class Plain(Box[Shaped[tuple[int], "[N]"]]): ...
+
+def check() -> None:
+    assert_type(Plain[3]().get(), IntTuple[3])
+"#,
+);

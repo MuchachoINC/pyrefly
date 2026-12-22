@@ -48,6 +48,7 @@ mod pydantic;
 pub(crate) mod pysa;
 pub(crate) mod python_env;
 mod query;
+mod scope_table;
 mod shape_dsl;
 mod shape_extension_restrictions;
 mod sklearn;

@@ -24,6 +24,7 @@ pub(crate) mod pydantic;
 pub(crate) mod pytest;
 pub(crate) mod raises;
 pub(crate) mod scope;
+pub(crate) mod scope_table;
 mod shape_comments;
 pub(crate) mod shape_type;
 pub(crate) mod stmt;

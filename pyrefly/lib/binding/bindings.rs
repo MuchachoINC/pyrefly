@@ -9,7 +9,6 @@ use std::borrow::Cow;
 use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Display;
-use std::iter;
 use std::mem;
 use std::ops::ControlFlow;
 use std::slice;
@@ -165,6 +164,9 @@ use crate::binding::scope::UnusedParameter;
 use crate::binding::scope::UnusedVariable;
 use crate::binding::scope::fallback_builtin_modules;
 use crate::binding::scope::is_constant_name;
+use crate::binding::scope_table::BodyScope;
+use crate::binding::scope_table::BodyScopes;
+use crate::binding::scope_table::ScopeTable;
 use crate::binding::shape_comments::ShapeComments;
 use crate::binding::shape_type::ShapeDeclarations;
 use crate::binding::shape_type::TypeParameterBound;
@@ -546,19 +548,6 @@ pub(crate) struct SlotEntry {
     pub(crate) class_idx: Idx<KeyClass>,
 }
 
-/// The body of a class or function, from its first statement to its last. The decorators,
-/// bases, signature and type parameters of the definition lie outside it.
-#[derive(Debug)]
-pub(crate) struct BodyScope {
-    pub(crate) range: TextRange,
-    /// The class whose body this is, or `None` for a function body.
-    pub(crate) class: Option<Idx<KeyClass>>,
-    /// The legacy type parameters of the definition, if it may have any.
-    pub(crate) legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
-    /// The index of the innermost body that contains this one.
-    parent: Option<u32>,
-}
-
 /// The signature of a definition that may have legacy type parameters: the parameters, return
 /// annotation and docstring of a function, the bases of a class, or the value of a type alias. A
 /// type variable read there is a type parameter of the definition if the definition declares it,
@@ -631,9 +620,9 @@ pub(crate) struct Bindings {
     owned_lambda_params: SmallMap<Idx<Key>, Vec<LambdaParamId>>,
     /// Context-dependent parameter reads reached through forwards and narrowing joins.
     lambda_parameter_derived: OnceLock<FxHashMap<Idx<Key>, LambdaParamId>>,
-    /// The bodies of every class and of every function that may have legacy type parameters, in
-    /// source order (enclosing bodies before nested ones).
-    body_scopes: Vec<BodyScope>,
+    /// Every scope of the module, with the bodies of every class and of every function that may
+    /// have legacy type parameters.
+    scope_table: ScopeTable,
     /// The signatures of the definitions that use possible legacy type variables, sorted by
     /// start. Signatures never nest, so they are disjoint. Each type that an `__init__` reads
     /// from the docstring of its class is an entry of its own.
@@ -805,8 +794,8 @@ pub(crate) struct BindingsBuilder<'a> {
     /// For each class, the first declaration of each parameter name of the `__new__` and
     /// `__init__` in its body, except the receiver. Filled only with `linked_definitions`.
     constructor_parameters: SmallMap<Idx<KeyClass>, SmallMap<Name, TextRange>>,
-    /// See `BindingsInner::body_scopes`.
-    pub(crate) body_scopes: Vec<BodyScope>,
+    /// See `ScopeTable::body_scopes`.
+    pub(crate) body_scopes: BodyScopes,
     /// See `BindingsInner::signature_scopes`. Populated in binding order, sorted when finished.
     pub(crate) signature_scopes: Vec<SignatureScope>,
     /// Call bases of `class` statements, paired with their classes' definition indices.
@@ -1076,16 +1065,19 @@ impl Bindings {
 
     /// The class and function bodies that contain `range`, innermost first.
     pub(crate) fn body_scopes(&self, range: TextRange) -> impl Iterator<Item = &BodyScope> {
-        let range = self.shape_declarations.annotation_range(range);
-        // Bodies are recorded in source order and nest, so the last one that starts at or before
-        // `range` is the innermost body around it, or a body nested in one of those.
-        let scopes = &self.body_scopes;
-        let last = scopes
-            .partition_point(|scope| scope.range.start() <= range.start())
-            .checked_sub(1);
-        iter::successors(last, |i| scopes[*i].parent.map(|p| p as usize))
-            .map(|i| &scopes[i])
-            .filter(move |scope| scope.range.contains_range(range))
+        self.scope_table
+            .body_scopes(self.shape_declarations.annotation_range(range))
+    }
+
+    /// The innermost class whose statement contains `range`.
+    pub(crate) fn enclosing_class_statement(&self, range: TextRange) -> Option<Idx<KeyClass>> {
+        self.scope_table.enclosing_class_statement(range)
+    }
+
+    /// Every scope of the module, for tests.
+    #[cfg(test)]
+    pub(crate) fn scope_table(&self) -> &ScopeTable {
+        &self.scope_table
     }
 
     /// The legacy type parameters of the definition whose signature contains `range`, and
@@ -1521,7 +1513,7 @@ impl Bindings {
             linked_definitions: enable_trace.then(SmallMap::new),
             overload_chain_parameters: SmallMap::new(),
             constructor_parameters: SmallMap::new(),
-            body_scopes: Vec::new(),
+            body_scopes: BodyScopes::default(),
             signature_scopes: Vec::new(),
             call_base_classes: Vec::new(),
             class_field_definitions: SmallMap::new(),
@@ -1614,6 +1606,7 @@ impl Bindings {
         builder.record_unused_imports(unused_imports);
         let labels = builder.scopes.take_labels().into_boxed_slice();
         let written_facets = builder.scopes.take_written_facets().into_boxed_slice();
+        let scope_rows = builder.scopes.take_scope_rows();
         let (scope_trace, children, unset_nodes) = builder.scopes.finish();
 
         let exported = exports.exports(lookup);
@@ -1715,7 +1708,7 @@ impl Bindings {
             lambda_yield_keys: builder.lambda_yield_keys,
             owned_lambda_params: builder.owned_lambda_params,
             lambda_parameter_derived: OnceLock::new(),
-            body_scopes: builder.body_scopes,
+            scope_table: ScopeTable::new(scope_rows, builder.body_scopes),
             signature_scopes: {
                 let mut signature_scopes = builder.signature_scopes;
                 signature_scopes.sort_by_key(|scope| scope.range.start());
@@ -4496,25 +4489,8 @@ impl<'a> BindingsBuilder<'a> {
         legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
     ) {
         if let (Some(first), Some(last)) = (body.first(), body.last()) {
-            let range = first.range().cover(last.range());
-            let scopes = &self.body_scopes;
-            debug_assert!(
-                scopes
-                    .last()
-                    .is_none_or(|scope| scope.range.start() <= range.start()),
-                "bodies are recorded in source order"
-            );
-            let parent = iter::successors(scopes.len().checked_sub(1), |i| {
-                scopes[*i].parent.map(|p| p as usize)
-            })
-            .find(|i| scopes[*i].range.contains_range(range))
-            .map(|i| i as u32);
-            self.body_scopes.push(BodyScope {
-                range,
-                class,
-                legacy_tparams,
-                parent,
-            });
+            self.body_scopes
+                .push(first.range().cover(last.range()), class, legacy_tparams);
         }
     }
 

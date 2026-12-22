@@ -165,7 +165,6 @@ pub(crate) struct BoundShapeComment {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ShapeDeclarations {
     scopes: Vec<(TextRange, Arc<ShapeDeclaration>)>,
-    classes: Vec<(TextRange, Idx<KeyClass>)>,
     pub(crate) comment_targets: SmallMap<TextRange, BoundShapeComment>,
     /// The range of each bound comment, with the range of the annotation that it belongs to,
     /// sorted by start. Comments never overlap.
@@ -179,9 +178,6 @@ pub(crate) struct ShapeDeclarations {
 
 impl ShapeDeclarations {
     pub(crate) fn finish(mut self) -> Self {
-        if self.scopes.is_empty() {
-            self.classes.clear();
-        }
         self.comment_annotations
             .sort_by_key(|(comment, _)| comment.start());
         self
@@ -201,28 +197,24 @@ impl ShapeDeclarations {
         }
     }
 
-    pub(crate) fn push_class(&mut self, range: TextRange, class: Idx<KeyClass>) {
-        self.classes.push((range, class));
-    }
-
     fn push_scope(&mut self, range: TextRange, scope: ShapeDeclaration) {
         self.scopes.push((range, Arc::new(scope)));
     }
 
-    fn enclosing_class(&self, range: TextRange) -> Option<Idx<KeyClass>> {
-        // These ranges cover whole class statements, unlike `Bindings::body_scopes`,
-        // because annotations in bases and type parameters are evaluated in the
-        // enclosing scope but may refer to the class's own declaration.
-        self.classes
-            .iter()
-            .rev()
-            .find(|(class_range, _)| class_range.contains_range(range))
-            .map(|(_, class)| *class)
-    }
-
-    /// The declarations in scope at `range`, innermost first.
-    fn enclosing(&self, range: TextRange) -> impl Iterator<Item = &ShapeDeclaration> {
-        let enclosing_class = self.enclosing_class(range);
+    /// The declarations in scope at `range`, innermost first. `enclosing_class` finds the innermost
+    /// class whose statement contains `range`, unlike `Bindings::body_scopes`, because annotations
+    /// in bases and type parameters are evaluated in the enclosing scope but may refer to the
+    /// class's own declaration.
+    fn enclosing(
+        &self,
+        range: TextRange,
+        enclosing_class: impl FnOnce() -> Option<Idx<KeyClass>>,
+    ) -> impl Iterator<Item = &ShapeDeclaration> {
+        let enclosing_class = if self.scopes.is_empty() {
+            None
+        } else {
+            enclosing_class()
+        };
         self.scopes
             .iter()
             .rev()
@@ -236,8 +228,14 @@ impl ShapeDeclarations {
             })
     }
 
-    pub(crate) fn contains(&self, range: TextRange, kind: ShapeDeclarationKind) -> bool {
-        self.enclosing(range).any(|scope| scope.kind == kind)
+    pub(crate) fn contains(
+        &self,
+        range: TextRange,
+        kind: ShapeDeclarationKind,
+        enclosing_class: impl FnOnce() -> Option<Idx<KeyClass>>,
+    ) -> bool {
+        self.enclosing(range, enclosing_class)
+            .any(|scope| scope.kind == kind)
     }
 
     pub(crate) fn resolve(
@@ -245,8 +243,9 @@ impl ShapeDeclarations {
         range: TextRange,
         kind: ShapeDeclarationKind,
         name: &Name,
+        enclosing_class: impl FnOnce() -> Option<Idx<KeyClass>>,
     ) -> Option<&Quantified> {
-        self.enclosing(range)
+        self.enclosing(range, enclosing_class)
             .filter(|scope| scope.kind == kind)
             .find_map(|scope| scope.dim(name))
     }
@@ -475,7 +474,9 @@ impl BindingsBuilder<'_> {
     ) -> bool {
         if !self
             .shape_declarations
-            .contains(annotation, ShapeDeclarationKind::ShapeVars)
+            .contains(annotation, ShapeDeclarationKind::ShapeVars, || {
+                self.scopes.enclosing_class_statement(annotation)
+            })
         {
             return false;
         }
@@ -529,12 +530,11 @@ impl BindingsBuilder<'_> {
     /// The `@shape_vars` declaration of `name`, if it is a bare name inside a
     /// `Shaped` shape string.
     pub(crate) fn shape_var(&self, name: &Name) -> Option<Quantified> {
+        let annotation = self.shape_string_annotation?;
         self.shape_declarations
-            .resolve(
-                self.shape_string_annotation?,
-                ShapeDeclarationKind::ShapeVars,
-                name,
-            )
+            .resolve(annotation, ShapeDeclarationKind::ShapeVars, name, || {
+                self.scopes.enclosing_class_statement(annotation)
+            })
             .cloned()
     }
 
@@ -651,7 +651,9 @@ impl BindingsBuilder<'_> {
             // variables in one scope would print identically.
             if let Some(outer) = self
                 .shape_declarations
-                .enclosing(name.range())
+                .enclosing(name.range(), || {
+                    self.scopes.enclosing_class_statement(name.range())
+                })
                 .find(|outer| outer.dim(dim.name()).is_some())
             {
                 self.error(
