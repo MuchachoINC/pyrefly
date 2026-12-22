@@ -11,10 +11,15 @@
 //! `BodyScope`).
 
 use std::iter;
+use std::sync::OnceLock;
 
 use pyrefly_graph::index::Idx;
+use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
+use ruff_text_size::TextSize;
+use starlark_map::small_set::SmallSet;
 
+use crate::binding::binding::Key;
 use crate::binding::binding::KeyClass;
 use crate::binding::binding::KeyLegacyTypeParams;
 
@@ -168,6 +173,39 @@ fn enclosing_class_statement(
         .map(|(_, class)| *class)
 }
 
+/// What each scope binds, as the binder records it when the scope ends, for the IDE (see
+/// `ScopeNames`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ScopeNamesBuilder {
+    /// For each scope, in the order the scopes end: its row, the end of its names in `statics` and
+    /// `flows`, and whether it blocks the flow of its enclosing scopes.
+    scopes: Vec<(ScopeId, u32, u32, bool)>,
+    statics: Vec<(Name, Key, TextRange)>,
+    flows: Vec<Idx<Key>>,
+}
+
+impl ScopeNamesBuilder {
+    /// Record the scope at `row`, which has just ended: the names it binds, with the key and the
+    /// range of the first definition of each, the bindings its names have at its end, and whether
+    /// it blocks the flow of its enclosing scopes.
+    pub(crate) fn record(
+        &mut self,
+        row: ScopeId,
+        statics: impl IntoIterator<Item = (Name, Key, TextRange)>,
+        flows: impl IntoIterator<Item = Idx<Key>>,
+        blocks_flow: bool,
+    ) {
+        self.statics.extend(statics);
+        self.flows.extend(flows);
+        self.scopes.push((
+            row,
+            self.statics.len() as u32,
+            self.flows.len() as u32,
+            blocks_flow,
+        ));
+    }
+}
+
 /// The bodies of classes and functions as the binder records them, in source order.
 #[derive(Debug, Default)]
 pub(crate) struct BodyScopes(Vec<BodyScope>);
@@ -209,10 +247,18 @@ pub(crate) struct ScopeTable {
     /// The row of each class, with the class, in source order.
     classes: Box<[(u32, Idx<KeyClass>)]>,
     bodies: Box<[BodyScope]>,
+    /// What each scope binds, for the IDE; only recorded when the module keeps traces.
+    names: Option<Box<ScopeNames>>,
 }
 
 impl ScopeTable {
-    pub(crate) fn new(rows: ScopeRows, bodies: BodyScopes) -> Self {
+    /// `resolve` finds the binding of a key, if the bindings have one.
+    pub(crate) fn new(
+        rows: ScopeRows,
+        bodies: BodyScopes,
+        names: Option<ScopeNamesBuilder>,
+        resolve: impl Fn(&Key) -> Option<Idx<Key>>,
+    ) -> Self {
         let ScopeRows { rows, classes, .. } = rows;
         let mut order: Vec<u32> = (0..rows.len() as u32).collect();
         order.sort_by_key(|i| {
@@ -223,7 +269,7 @@ impl ScopeTable {
         for (new, old) in order.iter().enumerate() {
             position[*old as usize] = new as u32;
         }
-        let rows = order
+        let rows: Box<[ScopeRow]> = order
             .iter()
             .map(|old| {
                 let row = rows[*old as usize];
@@ -234,11 +280,44 @@ impl ScopeTable {
             .into_iter()
             .map(|(row, class)| (position[row as usize], class))
             .collect();
+        let names = names.map(|names| Box::new(ScopeNames::new(names, &rows, &position, resolve)));
         Self {
             rows,
             classes,
             bodies: bodies.0.into_boxed_slice(),
+            names,
         }
+    }
+
+    /// The bindings visible at `position`, for completions: in each scope that contains
+    /// `position`, the bindings of its names, and the bindings its names have at its end unless a
+    /// nested scope that contains `position` blocks them. Empty unless the module keeps traces.
+    pub(crate) fn available_definitions(&self, position: TextSize) -> SmallSet<Idx<Key>> {
+        let mut definitions = SmallSet::new();
+        if let Some(names) = &self.names
+            && contains_inclusive(
+                self.rows[names.scopes[names.root as usize].row as usize].range,
+                position,
+            )
+        {
+            names.visit_available_definitions(names.root, position, &mut definitions);
+        }
+        definitions
+    }
+
+    /// The range of the first definition of `name` in the innermost scope that contains `position`
+    /// and binds `name`. `None` unless the module keeps traces.
+    pub(crate) fn first_definition_range(
+        &self,
+        name: &Name,
+        position: TextSize,
+    ) -> Option<TextRange> {
+        let names = self.names.as_ref()?;
+        let root = &names.scopes[names.root as usize];
+        if !contains_inclusive(self.rows[root.row as usize].range, position) {
+            return None;
+        }
+        names.first_definition_range(names.root, name, position)
     }
 
     /// The innermost class whose statement contains `range`.
@@ -266,5 +345,190 @@ impl ScopeTable {
             .iter()
             .map(|row| (row.kind(), row.range, row.parent().map(|p| p as usize)))
             .collect()
+    }
+}
+
+/// Determines if a range contains a position, inclusive on both ends.
+fn contains_inclusive(range: TextRange, position: TextSize) -> bool {
+    range.start() <= position && position <= range.end()
+}
+
+/// What each scope with a row binds: the names it binds, with the binding and the range of the
+/// first definition of each, and the bindings its names have at its end. The IDE reads it for
+/// completions and semantic tokens.
+#[derive(Debug)]
+struct ScopeNames {
+    /// The scopes, in the order they ended: a scope's nested scopes end before it.
+    scopes: Box<[NamedScope]>,
+    /// The index in `scopes` of the module.
+    root: u32,
+    statics: Box<[(Name, Option<Idx<Key>>, TextRange)]>,
+    /// For each scope, the indices of its entries in `statics` sorted by name. Built on the first
+    /// `first_definition_range`, which only semantic tokens ask, so other users of traces do not
+    /// pay for the sort.
+    statics_by_name: OnceLock<Box<[u32]>>,
+    flows: Box<[Idx<Key>]>,
+    /// For each row, its nested scopes in `scopes`, in the order they ended: those of row `i` are
+    /// `children[children_start[i]..children_start[i + 1]]`.
+    children_start: Box<[u32]>,
+    /// Each nested scope's range, which queries test before visiting it, and index in `scopes`.
+    children: Box<[(TextRange, u32)]>,
+}
+
+#[derive(Debug)]
+struct NamedScope {
+    row: u32,
+    statics: (u32, u32),
+    flows: (u32, u32),
+    blocks_flow: bool,
+}
+
+impl ScopeNames {
+    fn new(
+        builder: ScopeNamesBuilder,
+        rows: &[ScopeRow],
+        position: &[u32],
+        resolve: impl Fn(&Key) -> Option<Idx<Key>>,
+    ) -> Self {
+        let ScopeNamesBuilder {
+            scopes,
+            statics,
+            flows,
+        } = builder;
+        let mut static_start = 0;
+        let mut flow_start = 0;
+        let scopes: Box<[NamedScope]> = scopes
+            .into_iter()
+            .map(|(row, static_end, flow_end, blocks_flow)| {
+                let scope = NamedScope {
+                    row: position[row.0 as usize],
+                    statics: (static_start, static_end),
+                    flows: (flow_start, flow_end),
+                    blocks_flow,
+                };
+                static_start = static_end;
+                flow_start = flow_end;
+                scope
+            })
+            .collect();
+        let statics: Box<[(Name, Option<Idx<Key>>, TextRange)]> = statics
+            .into_iter()
+            .map(|(name, key, first)| {
+                let binding = resolve(&key);
+                (name, binding, first)
+            })
+            .collect();
+        let root = scopes
+            .iter()
+            .position(|scope| rows[scope.row as usize].parent().is_none())
+            .expect("the module's scope is recorded") as u32;
+        // Group the scopes by their parent's row, keeping the order they ended in.
+        let mut children_start = vec![0u32; rows.len() + 1];
+        for scope in &scopes {
+            if let Some(parent) = rows[scope.row as usize].parent() {
+                children_start[parent as usize + 1] += 1;
+            }
+        }
+        for i in 1..children_start.len() {
+            children_start[i] += children_start[i - 1];
+        }
+        let mut next = children_start.clone();
+        let mut children = vec![(TextRange::default(), 0u32); children_start[rows.len()] as usize];
+        for (i, scope) in scopes.iter().enumerate() {
+            if let Some(parent) = rows[scope.row as usize].parent() {
+                children[next[parent as usize] as usize] =
+                    (rows[scope.row as usize].range, i as u32);
+                next[parent as usize] += 1;
+            }
+        }
+        Self {
+            scopes,
+            root,
+            statics,
+            statics_by_name: OnceLock::new(),
+            flows: flows.into_boxed_slice(),
+            children_start: children_start.into_boxed_slice(),
+            children: children.into_boxed_slice(),
+        }
+    }
+
+    fn statics_by_name(&self) -> &[u32] {
+        self.statics_by_name.get_or_init(|| {
+            self.scopes
+                .iter()
+                .flat_map(|scope| {
+                    let mut indices: Vec<u32> = (scope.statics.0..scope.statics.1).collect();
+                    indices.sort_by(|a, b| {
+                        self.statics[*a as usize]
+                            .0
+                            .cmp(&self.statics[*b as usize].0)
+                    });
+                    indices
+                })
+                .collect()
+        })
+    }
+
+    /// The scopes nested in `scope` that contain `position`, in the order they ended.
+    fn children_at(&self, scope: &NamedScope, position: TextSize) -> impl Iterator<Item = u32> {
+        self.children(scope)
+            .iter()
+            .filter(move |(range, _)| contains_inclusive(*range, position))
+            .map(|(_, child)| *child)
+    }
+
+    fn children(&self, scope: &NamedScope) -> &[(TextRange, u32)] {
+        let row = scope.row as usize;
+        &self.children[self.children_start[row] as usize..self.children_start[row + 1] as usize]
+    }
+
+    /// Add to `definitions` the bindings visible at `position` from the scope at `index`, which
+    /// contains `position`, and the scopes nested in it, and return whether a scope that contains
+    /// `position` blocks the flow of the scopes around it.
+    fn visit_available_definitions(
+        &self,
+        index: u32,
+        position: TextSize,
+        definitions: &mut SmallSet<Idx<Key>>,
+    ) -> bool {
+        let scope = &self.scopes[index as usize];
+        let mut blocked = false;
+        for child in self.children_at(scope, position) {
+            blocked |= self.visit_available_definitions(child, position, definitions);
+        }
+        if !blocked {
+            definitions.extend(
+                self.flows[scope.flows.0 as usize..scope.flows.1 as usize]
+                    .iter()
+                    .copied(),
+            );
+        }
+        definitions.extend(
+            self.statics[scope.statics.0 as usize..scope.statics.1 as usize]
+                .iter()
+                .filter_map(|(_, binding, _)| *binding),
+        );
+        blocked || scope.blocks_flow
+    }
+
+    /// The first definition of `name` in the innermost scope that binds it among the scope at
+    /// `index`, which contains `position`, and the scopes nested in it that contain `position`.
+    fn first_definition_range(
+        &self,
+        index: u32,
+        name: &Name,
+        position: TextSize,
+    ) -> Option<TextRange> {
+        let scope = &self.scopes[index as usize];
+        self.children_at(scope, position)
+            .find_map(|child| self.first_definition_range(child, name, position))
+            .or_else(|| {
+                let by_name =
+                    &self.statics_by_name()[scope.statics.0 as usize..scope.statics.1 as usize];
+                let i = by_name
+                    .binary_search_by(|i| self.statics[*i as usize].0.cmp(name))
+                    .ok()?;
+                Some(self.statics[by_name[i] as usize].2)
+            })
     }
 }

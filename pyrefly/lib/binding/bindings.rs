@@ -157,7 +157,6 @@ use crate::binding::scope::FlowIdx;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::MutableCaptureError;
 use crate::binding::scope::NameReadInfo;
-use crate::binding::scope::ScopeTrace;
 use crate::binding::scope::Scopes;
 use crate::binding::scope::UnusedImport;
 use crate::binding::scope::UnusedParameter;
@@ -583,8 +582,7 @@ pub(crate) struct Bindings {
     /// Each entry records an `__all__` name and its range without string delimiters.
     dunder_all_entries: Vec<Identifier>,
     dunder_slots_entries: Vec<SlotEntry>,
-    scope_trace: Option<ScopeTrace>,
-    /// Names `del`eted at module scope; retained outside the LSP `scope_trace`.
+    /// Names `del`eted at module scope.
     module_deletes: SmallSet<Name>,
     /// The merges that paths on which a name is unset pass through, read by deferred
     /// initialization checks.
@@ -1190,21 +1188,15 @@ impl Bindings {
     }
 
     pub(crate) fn available_definitions(&self, position: TextSize) -> SmallSet<Idx<Key>> {
-        if let Some(trace) = &self.scope_trace {
-            trace.available_definitions(&self.table, position)
-        } else {
-            SmallSet::new()
-        }
+        self.scope_table.available_definitions(position)
     }
 
     /// Whether a name in `Store` context rebinds a name that an earlier definition in the same
-    /// scope binds. Without a scope trace, no definition counts as a redefinition.
+    /// scope binds. Without traces, no definition counts as a redefinition.
     pub(crate) fn is_redefinition(&self, name: &Name, range: TextRange) -> bool {
-        self.scope_trace.as_ref().is_some_and(|trace| {
-            trace
-                .first_definition_range(name, range.start())
-                .is_some_and(|first| first != range)
-        })
+        self.scope_table
+            .first_definition_range(name, range.start())
+            .is_some_and(|first| first != range)
     }
 
     /// Whether the definition of `name` at `range` rebinds an implicit module global, like
@@ -1214,10 +1206,9 @@ impl Bindings {
         ImplicitGlobal::implicit_globals(false)
             .find(|global| global.name().as_str() == name)
             .is_some_and(|global| {
-                self.scope_trace.as_ref().is_some_and(|trace| {
-                    trace.first_definition_range(global.name(), range.start())
-                        == Some(TextRange::default())
-                })
+                self.scope_table
+                    .first_definition_range(global.name(), range.start())
+                    == Some(TextRange::default())
             })
     }
 
@@ -1607,12 +1598,12 @@ impl Bindings {
         let labels = builder.scopes.take_labels().into_boxed_slice();
         let written_facets = builder.scopes.take_written_facets().into_boxed_slice();
         let scope_rows = builder.scopes.take_scope_rows();
-        let (scope_trace, children, unset_nodes) = builder.scopes.finish();
+        let (module_scope, unset_nodes, scope_names) = builder.scopes.finish();
 
         let exported = exports.exports(lookup);
         let is_typing_extensions = module_info.name() == ModuleName::typing_extensions();
         let mut exported_names = SmallSet::new();
-        for (name, exportable) in scope_trace.exportables().into_iter_hashed() {
+        for (name, exportable) in module_scope.exportables().into_iter_hashed() {
             let binding = match exportable {
                 Exportable::Initialized(key, Some(ann)) => {
                     BindingExport::AnnotatedForward(ann, key)
@@ -1655,7 +1646,10 @@ impl Bindings {
                 );
             }
         }
-        let module_deletes = scope_trace.module_deletes().clone();
+        let scope_table = ScopeTable::new(scope_rows, builder.body_scopes, scope_names, |key| {
+            builder.table.types.0.key_to_idx(key)
+        });
+        let module_deletes = module_scope.module_deletes().clone();
         let functools_wrapper_mutation = builder.table.insert(
             Key::FunctoolsWrapperMutation(x.range),
             Binding::FunctoolsWrapperMutation(builder.has_functools_wrapper_mutation),
@@ -1687,11 +1681,6 @@ impl Bindings {
             inactive_ranges: merge_ranges(builder.inactive_ranges),
             dunder_all_entries,
             dunder_slots_entries: Vec::new(),
-            scope_trace: if enable_trace {
-                Some(scope_trace.into_trace(children))
-            } else {
-                None
-            },
             module_deletes,
             unset_nodes,
             labels,
@@ -1708,7 +1697,7 @@ impl Bindings {
             lambda_yield_keys: builder.lambda_yield_keys,
             owned_lambda_params: builder.owned_lambda_params,
             lambda_parameter_derived: OnceLock::new(),
-            scope_table: ScopeTable::new(scope_rows, builder.body_scopes),
+            scope_table,
             signature_scopes: {
                 let mut signature_scopes = builder.signature_scopes;
                 signature_scopes.sort_by_key(|scope| scope.range.start());

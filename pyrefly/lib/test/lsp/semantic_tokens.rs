@@ -6504,3 +6504,43 @@ token-type: parameter
 "#,
     );
 }
+
+// Narrowing in the annotations of a function without type parameters writes to its annotation
+// scope, which has no row in the scope table; a parameter rebound in the body is still a
+// redefinition.
+#[test]
+fn redefinition_in_function_without_type_params_test() {
+    let code = r#"
+def foo(x: int or str, y: int if True else str) -> None:  # pyrefly: ignore
+    x = 1
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 4, length: 3, text: foo
+token-type: function, token-modifiers: [declaration, definition]
+
+line: 1, column: 8, length: 1, text: x
+token-type: parameter, token-modifiers: [declaration]
+
+line: 1, column: 11, length: 3, text: int
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 1, column: 18, length: 3, text: str
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 1, column: 23, length: 1, text: y
+token-type: parameter, token-modifiers: [declaration]
+
+line: 1, column: 26, length: 3, text: int
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 1, column: 43, length: 3, text: str
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 2, column: 4, length: 1, text: x
+token-type: parameter
+"#,
+    );
+}

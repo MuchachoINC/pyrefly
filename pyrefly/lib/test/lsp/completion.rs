@@ -6493,3 +6493,38 @@ def users() -> None:
         "missing status_code in completions:\n{trimmed}"
     );
 }
+
+// The annotation scope of a function without type parameters binds nothing, so the scope table has
+// no row for it: completions in the function's signature and body see the names around it.
+#[test]
+fn completion_in_signature_of_function_without_type_params() {
+    let code = r#"
+spam = 1
+def foo(bar: int = spam, baz: int or str = 0) -> None:  # pyrefly: ignore
+    qux = bar
+    b
+#    ^
+def eggs(ham: s
+#              ^
+"#;
+    let report =
+        get_batched_lsp_operations_report_allow_error(&[("main", code)], get_default_test_report());
+    assert_eq!(
+        report.trim(),
+        r#"
+# main.py
+5 |     b
+         ^
+Completion Results:
+- (Variable) bar: int
+- (Variable) baz: Unknown
+
+7 | def eggs(ham: s
+                   ^
+Completion Results:
+- (Function) eggs: (ham: Unknown) -> None
+- (Variable) spam: Literal[1]
+"#
+        .trim()
+    );
+}
