@@ -494,9 +494,10 @@ pub(crate) struct ReferenceOptions {
     /// Include other assignments to the same symbol and the uses reaching those assignments.
     /// Value-sensitive consumers must disable this to keep references to one definition.
     pub(crate) include_reassignments: bool,
-    /// With the other assignments, include each read that one of them may be the value of, also
-    /// where go-to-definition from the read goes to a definition outside them: after
-    /// `try: import foo` and `except ImportError: foo = None`, a read of `foo` for `foo = None`,
+    /// Include each read that the definition, or one of the other assignments, may be the value
+    /// of, also where go-to-definition from the read goes to another definition: after
+    /// `if c: def foo(): ...` and a call `foo()`, the call for both functions; after
+    /// `try: import foo` and `except ImportError: foo = None`, a read of `foo` for `foo = None`;
     /// and a read in a class body that falls back to the module's binding where the class does
     /// not set the name, for that binding. For now, the consumers that rewrite the ranges, rename
     /// and inverting a boolean, leave such a read out and take a read only where its
@@ -6042,14 +6043,17 @@ impl<'a> Transaction<'a> {
                     .then_some(entry.range)
                 }));
             }
-            // With the other assignments of the name and the reads they share, a read counts when
-            // one of them reaches it, from the module's def-use index, and so does a read that an
-            // import of the name reaches when the import resolves to one of them, as `from m
-            // import x` in `m` does, also through a module that re-exports `x`. Otherwise a read
-            // counts when its go-to-definition lands on one of the definitions.
-            let uses: Option<Vec<&[ShortIdentifier]>> = (options.include_reassignments
-                && options.include_shared_reads)
-                .then(|| {
+            // With the reads that other definitions share, a read counts when one of the definitions
+            // reaches it, from the module's def-use index. With the other assignments, so does a
+            // read that an import of the name reaches when the import resolves to one of them, as
+            // `from m import x` in `m` does, also through a module that re-exports `x`: such an
+            // import is another assignment of the name. A read also counts when its
+            // go-to-definition lands on one of the definitions, which is the only test without the
+            // shared reads. With the other assignments, the index finds every such read too, so
+            // the test is left out; without them, go-to-definition can go to a definition that the
+            // read does not reach: after `class X` and `X = decorate(X)`, a read of `X` goes to the
+            // class.
+            let uses: Option<Vec<&[ShortIdentifier]>> = options.include_shared_reads.then(|| {
                 let Some(answers) = &answers else {
                     return Vec::new();
                 };
@@ -6060,7 +6064,12 @@ impl<'a> Transaction<'a> {
                         ShortIdentifier::from_text_range(*range),
                     )))
                 });
-                let imports = index.imports().iter().copied().filter(|idx| {
+                let imports = if options.include_reassignments {
+                    index.imports()
+                } else {
+                    &[]
+                };
+                let imports = imports.iter().copied().filter(|idx| {
                     matches!(bindings.get(*idx), Binding::Import(import) if import.name == *expected_name)
                         && self
                             .local_definition_range(handle, bindings.idx_to_key(*idx))
@@ -6076,17 +6085,19 @@ impl<'a> Transaction<'a> {
             let walk = answers
                 .as_deref()
                 .map(|answers| RefCell::new(answers.bindings().use_def()));
+            let test_go_to_definition = uses.is_none() || !options.include_reassignments;
             let is_valid_use = |x: &ExprName| {
                 x.id() == expected_name
-                    && match &uses {
+                    && (uses.as_ref().is_some_and(|uses| {
                         // Each definition's uses are in source order.
-                        Some(uses) => uses.iter().any(|uses| {
+                        uses.iter().any(|uses| {
                             uses.binary_search_by_key(&x.range().start(), |read| {
                                 read.range().start()
                             })
                             .is_ok()
-                        }),
-                        None => walk.as_ref().is_some_and(|walk| {
+                        })
+                    }) || test_go_to_definition
+                        && walk.as_ref().is_some_and(|walk| {
                             self.find_export_for_read(
                                 &mut walk.borrow_mut(),
                                 handle,
@@ -6097,8 +6108,7 @@ impl<'a> Transaction<'a> {
                                 def_handle.path() == handle.path()
                                     && definition_ranges.contains(&export.location)
                             })
-                        }),
-                    }
+                        }))
             };
             let module_info = self.get_module_info(handle);
             // Only strings that mention the name can hold a forward reference to it.

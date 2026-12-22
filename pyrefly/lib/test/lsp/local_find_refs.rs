@@ -1914,7 +1914,7 @@ fn references_to_an_import_fallback() {
         report.trim(),
         r#"
 references: 4:5, 6:7
-without reassignments: 4:5
+without reassignments: 4:5, 6:7
 highlights: 4:5, 6:7
 "#
         .trim(),
@@ -1974,7 +1974,7 @@ fn references_to_a_name_that_a_class_body_sets_on_one_branch() {
     for (code, expected) in [
         (
             "abc = 1\n# ^\nclass C:\n    y = abc\n    if c():\n        abc = 2\n    z = abc\nprint(abc)\n",
-            "references: 1:1, 4:9, 7:9, 8:7\nwithout reassignments: 1:1, 4:9, 8:7\nhighlights: 1:1, 4:9, 7:9, 8:7",
+            "references: 1:1, 4:9, 7:9, 8:7\nwithout reassignments: 1:1, 4:9, 7:9, 8:7\nhighlights: 1:1, 4:9, 7:9, 8:7",
         ),
         (
             "abc = 1\nclass C:\n    y = abc\n    if c():\n        abc = 2\n#       ^\n    z = abc\nprint(abc)\n",
@@ -1992,4 +1992,67 @@ fn references_to_a_name_that_a_class_body_sets_on_one_branch() {
         let report = reference_modes(&[("main", code)]);
         assert_eq!(report.trim(), expected, "{report}");
     }
+}
+
+// Without the other assignments of the name, a definition's references are the reads it reaches,
+// also where another definition reaches them too: both functions reach the call after the `if`,
+// though go-to-definition goes to the nearer one, and a function's read of a module global
+// reaches every assignment of it.
+#[test]
+fn references_without_reassignments_are_the_reads_a_definition_reaches() {
+    let report = reference_modes(&[(
+        "main",
+        "def foo() -> None: ...\n#    ^\nif bool():\n    def foo() -> None: ...\nfoo()\ndef bar() -> None:\n    foo()\n",
+    )]);
+    assert_eq!(
+        report.trim(),
+        r#"
+references: 1:5, 4:9, 5:1, 7:5
+without reassignments: 1:5, 5:1, 7:5
+highlights: 1:5, 4:9, 5:1, 7:5
+"#
+        .trim(),
+        "{report}"
+    );
+}
+
+// After `Foo = decorate(Foo)`, go-to-definition from the reads after the rebinding, and from the
+// rebinding itself, goes through the rebinding to the class. So without the other assignments, the
+// class's references, which both positions find, include the reads after the rebinding.
+#[test]
+fn references_to_a_class_rebound_with_itself() {
+    for (code, expected) in [
+        (
+            "def decorate(c): return c\nclass Foo: ...\n#     ^\nFoo = decorate(Foo)\nFoo()\n",
+            "references: 2:7, 4:1, 4:16, 5:1\nwithout reassignments: 2:7, 4:16, 5:1\nhighlights: 2:7, 4:1, 4:16, 5:1",
+        ),
+        (
+            "def decorate(c): return c\nclass Foo: ...\nFoo = decorate(Foo)\n# ^\nFoo()\n",
+            "references: 2:7, 3:1, 3:16, 5:1\nwithout reassignments: 2:7, 3:16, 5:1\nhighlights: 2:7, 3:1, 3:16, 5:1",
+        ),
+    ] {
+        let report = reference_modes(&[("main", code)]);
+        assert_eq!(report.trim(), expected, "{report}");
+    }
+}
+
+// An import of the name in its own module is another assignment of the name. Without the other
+// assignments, the definition that the import resolves to does not get the reads that the import
+// shares with a third assignment, which go-to-definition takes to that one.
+#[test]
+fn references_without_reassignments_to_a_read_that_an_import_from_the_module_itself_shares() {
+    let report = reference_modes(&[(
+        "main",
+        "def foo(): ...\n#   ^\nif bool():\n    foo = 1\nelse:\n    from main import foo\nfoo\n",
+    )]);
+    assert_eq!(
+        report.trim(),
+        r#"
+references: 1:5, 4:5, 6:22, 7:1
+without reassignments: 1:5
+highlights: 1:5, 4:5, 6:22, 7:1
+"#
+        .trim(),
+        "{report}"
+    );
 }

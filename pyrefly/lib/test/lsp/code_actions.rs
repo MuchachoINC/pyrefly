@@ -9171,3 +9171,53 @@ def local():
         )]
     );
 }
+
+// The call after an `if` that defines `foo` and an `else` that defines it again may call either
+// function. Change signature rewrites only the calls that go-to-definition takes to the function,
+// so removing a parameter of the second `foo` leaves the call, which goes to the first.
+#[test]
+fn change_signature_leaves_a_call_that_another_branch_may_serve() {
+    let code = r#"
+if bool():
+    def foo(a: int, unused: int) -> None: ...
+else:
+    def foo(b: int, unused: int) -> None: ...
+#                    ^
+foo(1, 2)
+"#;
+    let updated = apply_change_signature_action(code, "Remove parameter `unused`")
+        .expect("expected remove-parameter action");
+    let expected = r#"
+if bool():
+    def foo(a: int, unused: int) -> None: ...
+else:
+    def foo(b: int) -> None: ...
+#                    ^
+foo(1, 2)
+"#;
+    assert_eq!(expected.trim(), updated.trim());
+}
+
+// A call that either of two functions may serve gives each of them the type of its argument.
+#[test]
+fn infer_parameter_annotations_from_a_call_that_either_branch_may_serve() {
+    let code = "if bool():\n    def foo(a): ...\nelse:\n    def foo(b): ...\nfoo(1)\n";
+    let (handles, state) =
+        mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
+    let handle = handles.get("main").unwrap();
+    let transaction = state.transaction();
+    let argument = transaction
+        .get_type_trace(handle, find_nth_range(code, "1", 1))
+        .unwrap();
+    let annotations =
+        transaction.infer_parameter_annotations(handle, &mut state.cancellable_transaction());
+    let types: Vec<_> = annotations.into_iter().map(|a| a.ty).collect();
+    assert_eq!(types, [Some(argument.clone()), Some(argument)]);
+}
+
+// A variable that another branch assigns too has no single value to inline.
+#[test]
+fn inline_variable_rejects_a_variable_assigned_on_two_branches() {
+    let code = "if bool():\n    x = 1\n#   ^\nelse:\n    x = 2\nprint(x)\n";
+    assert_eq!(apply_first_inline_variable_action(code), None);
+}
